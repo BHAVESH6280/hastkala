@@ -85,7 +85,7 @@ export function AdminOrdersClient({
     return (
       <EmptyState
         title="No orders on the platform yet"
-        description="Customer orders placed via Cash on Delivery or Razorpay will appear here."
+        description="Customer orders placed on HASTKALA will appear here."
       />
     );
   }

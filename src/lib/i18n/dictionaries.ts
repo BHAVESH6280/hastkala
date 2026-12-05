@@ -96,9 +96,6 @@ export interface Dictionary {
     paymentMethod: string;
     codTitle: string;
     codDesc: string;
-    razorpayTitle: string;
-    razorpayReadyDesc: string;
-    razorpayUnconfiguredDesc: string;
     placeOrder: string;
     placingOrder: string;
     orderSummary: string;
@@ -216,10 +213,6 @@ export const dictionaries: Record<Locale, Dictionary> = {
       paymentMethod: "Payment Method",
       codTitle: "Cash on Delivery (COD)",
       codDesc: "Pay in cash or UPI upon doorstep delivery.",
-      razorpayTitle: "Razorpay Online Payment",
-      razorpayReadyDesc: "UPI, Cards, Netbanking & Wallets via Razorpay.",
-      razorpayUnconfiguredDesc:
-        "Razorpay architecture is integrated and awaits merchant credentials to activate live online payments.",
       placeOrder: "Place Order",
       placingOrder: "Confirming Order...",
       orderSummary: "Order Summary",
@@ -336,10 +329,6 @@ export const dictionaries: Record<Locale, Dictionary> = {
       paymentMethod: "भुगतान का तरीका",
       codTitle: "कैश ऑन डिलीवरी (COD)",
       codDesc: "डिलीवरी के समय नकद या UPI से भुगतान करें।",
-      razorpayTitle: "रेज़रपे ऑनलाइन भुगतान",
-      razorpayReadyDesc: "UPI, कार्ड और नेटबैंकिंग द्वारा भुगतान।",
-      razorpayUnconfiguredDesc:
-        "रेज़रपे प्रणाली एकीकृत है; लाइव भुगतान के लिए मर्चेंट क्रेडेंशियल आवश्यक हैं।",
       placeOrder: "ऑर्डर पक्का करें",
       placingOrder: "ऑर्डर दर्ज हो रहा है...",
       orderSummary: "ऑर्डर सारांश",

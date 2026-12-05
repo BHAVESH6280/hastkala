@@ -35,9 +35,7 @@ export default function PrivacyPolicyPage() {
           <p>
             User authentication, session cookies, and database access are
             enforced through Supabase Auth and PostgreSQL Row Level Security
-            (RLS). Payment card or UPI details are never stored by HASTKALA;
-            online payments (when activated) are processed directly through
-            Razorpay with cryptographic signature verification.
+            (RLS). HASTKALA does not store payment card credentials.
           </p>
         </section>
 

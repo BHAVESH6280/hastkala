@@ -9,7 +9,6 @@ import {
   Truck,
   CreditCard,
   ShieldCheck,
-  AlertCircle,
 } from "lucide-react";
 import type { Address, ShippingAddressSnapshot } from "@/types/database";
 import { useStorefront } from "@/components/providers/StorefrontProvider";
@@ -19,22 +18,12 @@ import { createClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/ToastProvider";
 import { EmptyState } from "@/components/ui/EmptyState";
 
-declare global {
-  interface Window {
-    Razorpay?: new (options: Record<string, unknown>) => {
-      open: () => void;
-    };
-  }
-}
-
 export function CheckoutClient({
   initialAddresses,
   codEnabled,
-  razorpayConfigured,
 }: {
   initialAddresses: Address[];
   codEnabled: boolean;
-  razorpayConfigured: boolean;
 }) {
   const router = useRouter();
   const { t } = useLocale();
@@ -61,9 +50,6 @@ export function CheckoutClient({
     country: "India",
   });
   const [saveNewAddress, setSaveNewAddress] = useState(true);
-  const [paymentMethod, setPaymentMethod] = useState<"cod" | "razorpay">(
-    codEnabled ? "cod" : "razorpay"
-  );
   const [customerNotes, setCustomerNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -141,19 +127,6 @@ export function CheckoutClient({
     return newAddress;
   };
 
-  const loadRazorpayScript = (): Promise<boolean> =>
-    new Promise((resolve) => {
-      if (typeof window !== "undefined" && window.Razorpay) {
-        resolve(true);
-        return;
-      }
-      const script = document.createElement("script");
-      script.src = "https://checkout.razorpay.com/v1/checkout.js";
-      script.onload = () => resolve(true);
-      script.onerror = () => resolve(false);
-      document.body.appendChild(script);
-    });
-
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!userId) {
@@ -161,16 +134,8 @@ export function CheckoutClient({
       return;
     }
 
-    if (paymentMethod === "cod" && !codEnabled) {
+    if (!codEnabled) {
       showToast("Cash on Delivery is currently disabled.", "error");
-      return;
-    }
-
-    if (paymentMethod === "razorpay" && !razorpayConfigured) {
-      showToast(
-        "Razorpay merchant credentials are not configured yet.",
-        "error"
-      );
       return;
     }
 
@@ -183,7 +148,7 @@ export function CheckoutClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           shippingAddress,
-          paymentMethod,
+          paymentMethod: "cod",
           customerNotes,
           items: cart.map((item) => ({
             product_id: item.productId,
@@ -201,85 +166,12 @@ export function CheckoutClient({
         throw new Error(orderJson.error || "Order placement failed.");
       }
 
-      const createdOrder = orderJson.order;
-
-      if (paymentMethod === "cod") {
-        await refreshSessionData();
-        showToast(
-          `Order ${createdOrder.order_number} placed successfully!`,
-          "success"
-        );
-        router.push(`/orders/${createdOrder.order_id}`);
-        return;
-      }
-
-      // Razorpay flow (only runs when merchant credentials are configured)
-      const rzpInitRes = await fetch("/api/payments/razorpay/create-order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId: createdOrder.order_id }),
-      });
-
-      const rzpInit = (await rzpInitRes.json()) as {
-        razorpayOrderId?: string;
-        amount?: number;
-        currency?: string;
-        keyId?: string;
-        error?: string;
-      };
-
-      if (!rzpInitRes.ok || !rzpInit.razorpayOrderId || !rzpInit.keyId) {
-        throw new Error(
-          rzpInit.error || "Failed to initialize Razorpay checkout."
-        );
-      }
-
-      const loaded = await loadRazorpayScript();
-      if (!loaded || !window.Razorpay) {
-        throw new Error("Could not load Razorpay checkout SDK.");
-      }
-
-      const rzp = new window.Razorpay({
-        key: rzpInit.keyId,
-        amount: rzpInit.amount,
-        currency: rzpInit.currency,
-        name: "HASTKALA",
-        description: `Order ${createdOrder.order_number}`,
-        order_id: rzpInit.razorpayOrderId,
-        prefill: {
-          name: shippingAddress.full_name,
-          contact: shippingAddress.phone,
-        },
-        handler: async (response: {
-          razorpay_order_id: string;
-          razorpay_payment_id: string;
-          razorpay_signature: string;
-        }) => {
-          const verifyRes = await fetch("/api/payments/razorpay/verify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              orderId: createdOrder.order_id,
-              ...response,
-            }),
-          });
-          if (!verifyRes.ok) {
-            showToast(
-              "Payment verification failed. Please check your order status.",
-              "error"
-            );
-            router.push(`/orders/${createdOrder.order_id}`);
-            return;
-          }
-          await refreshSessionData();
-          showToast(
-            `Payment verified! Order ${createdOrder.order_number} confirmed.`,
-            "success"
-          );
-          router.push(`/orders/${createdOrder.order_id}`);
-        },
-      });
-      rzp.open();
+      await refreshSessionData();
+      showToast(
+        `Order ${orderJson.order.order_number} placed successfully!`,
+        "success"
+      );
+      router.push(`/orders/${orderJson.order.order_id}`);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : "Could not complete checkout.",
@@ -490,93 +382,40 @@ export function CheckoutClient({
             {t.checkout.paymentMethod}
           </h2>
 
-          <div className="space-y-3">
-            <label
-              className={`flex items-start gap-3 rounded-2xl border p-4 transition ${
-                codEnabled ? "cursor-pointer" : "opacity-60 cursor-not-allowed"
-              } ${
-                paymentMethod === "cod"
-                  ? "border-terracotta bg-terracotta-soft/40"
-                  : "border-border-warm bg-cream/40"
-              }`}
-            >
-              <input
-                type="radio"
-                name="paymentMethod"
-                disabled={!codEnabled}
-                checked={paymentMethod === "cod"}
-                onChange={() => setPaymentMethod("cod")}
-                className="mt-1 accent-terracotta"
-              />
-              <div className="flex-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-sm text-earthy flex items-center gap-2">
-                    <Truck className="h-4 w-4 text-terracotta" />
-                    {t.checkout.codTitle}
-                  </span>
-                  <span
-                    className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
-                      codEnabled
-                        ? "bg-emerald-50 text-emerald-800"
-                        : "bg-stone-100 text-stone-600"
-                    }`}
-                  >
-                    {codEnabled ? "Available" : "Disabled"}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-clay">{t.checkout.codDesc}</p>
+          <label
+            className={`flex items-start gap-3 rounded-2xl border p-4 transition ${
+              codEnabled
+                ? "cursor-pointer border-terracotta bg-terracotta-soft/40"
+                : "opacity-60 cursor-not-allowed border-border-warm bg-cream/40"
+            }`}
+          >
+            <input
+              type="radio"
+              name="paymentMethod"
+              disabled={!codEnabled}
+              checked={codEnabled}
+              readOnly
+              className="mt-1 accent-terracotta"
+            />
+            <div className="flex-1">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-sm text-earthy flex items-center gap-2">
+                  <Truck className="h-4 w-4 text-terracotta" />
+                  {t.checkout.codTitle}
+                </span>
+                <span
+                  className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                    codEnabled
+                      ? "bg-emerald-50 text-emerald-800"
+                      : "bg-stone-100 text-stone-600"
+                  }`}
+                >
+                  {codEnabled ? "Available" : "Disabled"}
+                </span>
               </div>
-            </label>
-
-            <label
-              className={`flex items-start gap-3 rounded-2xl border p-4 transition ${
-                razorpayConfigured
-                  ? "cursor-pointer"
-                  : "opacity-75 cursor-not-allowed"
-              } ${
-                paymentMethod === "razorpay"
-                  ? "border-terracotta bg-terracotta-soft/40"
-                  : "border-border-warm bg-cream/40"
-              }`}
-            >
-              <input
-                type="radio"
-                name="paymentMethod"
-                disabled={!razorpayConfigured}
-                checked={paymentMethod === "razorpay"}
-                onChange={() => setPaymentMethod("razorpay")}
-                className="mt-1 accent-terracotta"
-              />
-              <div className="flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-sm text-earthy">
-                    {t.checkout.razorpayTitle}
-                  </span>
-                  <span
-                    className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
-                      razorpayConfigured
-                        ? "bg-emerald-50 text-emerald-800"
-                        : "bg-amber-50 text-amber-800"
-                    }`}
-                  >
-                    {razorpayConfigured ? "Active" : "Awaiting Credentials"}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-clay">
-                  {razorpayConfigured
-                    ? t.checkout.razorpayReadyDesc
-                    : t.checkout.razorpayUnconfiguredDesc}
-                </p>
-                {!razorpayConfigured && (
-                  <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-amber-900">
-                    <AlertCircle className="h-3.5 w-3.5" />
-                    Online payments remain disabled until Razorpay merchant keys
-                    are supplied in environment config.
-                  </p>
-                )}
-              </div>
-            </label>
-          </div>
+              <p className="mt-1 text-xs text-clay">{t.checkout.codDesc}</p>
+            </div>
+          </label>
 
           <div className="pt-2">
             <label
@@ -644,7 +483,7 @@ export function CheckoutClient({
 
           <button
             type="submit"
-            disabled={submitting || (!codEnabled && !razorpayConfigured)}
+            disabled={submitting || !codEnabled}
             className="w-full rounded-full bg-terracotta px-6 py-3.5 text-sm font-semibold text-white hover:bg-terracotta-dark transition disabled:opacity-50"
           >
             {submitting ? t.checkout.placingOrder : t.checkout.placeOrder}

@@ -159,15 +159,12 @@ CREATE TABLE IF NOT EXISTS public.orders (
   order_number text NOT NULL UNIQUE,
   customer_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
   shipping_address jsonb NOT NULL,
-  payment_method text NOT NULL CHECK (payment_method IN ('cod', 'razorpay')),
+  payment_method text NOT NULL DEFAULT 'cod' CHECK (payment_method IN ('cod')),
   payment_status text NOT NULL DEFAULT 'pending' CHECK (payment_status IN ('pending', 'authorized', 'paid', 'failed', 'refunded')),
   order_status text NOT NULL DEFAULT 'placed' CHECK (order_status IN ('placed', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled')),
   subtotal_inr numeric(10, 2) NOT NULL CHECK (subtotal_inr >= 0),
   shipping_inr numeric(10, 2) NOT NULL DEFAULT 0 CHECK (shipping_inr >= 0),
   total_inr numeric(10, 2) NOT NULL CHECK (total_inr >= 0),
-  razorpay_order_id text,
-  razorpay_payment_id text,
-  razorpay_signature text,
   customer_notes text,
   tracking_number text,
   courier_name text,
@@ -178,7 +175,6 @@ CREATE TABLE IF NOT EXISTS public.orders (
 
 CREATE INDEX IF NOT EXISTS idx_orders_customer ON public.orders(customer_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON public.orders(order_status);
-CREATE INDEX IF NOT EXISTS idx_orders_razorpay_order ON public.orders(razorpay_order_id) WHERE razorpay_order_id IS NOT NULL;
 
 -- ---------------------------------------------------------------------------
 -- 8. ORDER ITEMS
@@ -216,6 +212,7 @@ CREATE TABLE IF NOT EXISTS public.product_reviews (
   rating integer NOT NULL CHECK (rating BETWEEN 1 AND 5),
   title text NOT NULL DEFAULT '',
   comment text NOT NULL,
+  reviewer_name text,
   is_verified_purchase boolean NOT NULL DEFAULT false,
   status text NOT NULL DEFAULT 'published' CHECK (status IN ('published', 'hidden', 'flagged')),
   moderation_note text,
@@ -292,6 +289,7 @@ CREATE TABLE IF NOT EXISTS public.contact_messages (
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS trigger
 LANGUAGE plpgsql
+SET search_path = public
 AS $$
 BEGIN
   NEW.updated_at = now();
@@ -359,6 +357,7 @@ CREATE TRIGGER on_auth_user_created
 CREATE OR REPLACE FUNCTION public.ensure_single_default_address()
 RETURNS trigger
 LANGUAGE plpgsql
+SET search_path = public
 AS $$
 BEGIN
   IF NEW.is_default THEN

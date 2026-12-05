@@ -82,7 +82,7 @@ export function ProductDetailClient({
           },
           { onConflict: "product_id,user_id" }
         )
-        .select(`*, profile:profiles (full_name, avatar_url)`)
+        .select("*")
         .single();
 
       if (error) throw error;
@@ -478,7 +478,7 @@ export function ProductDetailClient({
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-semibold text-earthy">
-                      {rev.profile?.full_name || "HASTKALA Patron"}
+                      {rev.reviewer_name || rev.profile?.full_name || "HASTKALA Patron"}
                     </p>
                     <p className="text-[11px] text-clay">
                       {new Date(rev.created_at).toLocaleDateString("en-IN", {

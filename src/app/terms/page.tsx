@@ -45,9 +45,7 @@ export default function TermsPage() {
           <p>
             All prices are listed in Indian Rupees (INR). Product availability
             and pricing are validated server-side at the moment of order
-            placement. Cash on Delivery is available where configured; online
-            payments via Razorpay are accepted only when merchant credentials
-            are active.
+            placement. Cash on Delivery is available where configured.
           </p>
         </section>
       </article>

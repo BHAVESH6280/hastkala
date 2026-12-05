@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { isCodEnabled, isRazorpayConfigured } from "@/lib/payments/razorpay";
+import { isCodEnabled } from "@/lib/payments/config";
 import type { ShippingAddressSnapshot } from "@/types/database";
 
 interface CreateOrderPayload {
   shippingAddress: ShippingAddressSnapshot;
-  paymentMethod: "cod" | "razorpay";
+  paymentMethod: "cod";
   items: { product_id: string; quantity: number }[];
   customerNotes?: string;
 }
@@ -33,31 +33,18 @@ export async function POST(request: Request) {
 
     const body = (await request.json()) as Partial<CreateOrderPayload>;
 
-    if (
-      !body.paymentMethod ||
-      (body.paymentMethod !== "cod" && body.paymentMethod !== "razorpay")
-    ) {
+    if (body.paymentMethod !== "cod") {
       return NextResponse.json(
-        { error: "Invalid payment method." },
+        { error: "Only Cash on Delivery (cod) is currently enabled." },
         { status: 400 }
       );
     }
 
     const codEnabled = isCodEnabled();
-    if (body.paymentMethod === "cod" && !codEnabled) {
+    if (!codEnabled) {
       return NextResponse.json(
         { error: "Cash on Delivery is currently disabled." },
         { status: 400 }
-      );
-    }
-
-    if (body.paymentMethod === "razorpay" && !isRazorpayConfigured()) {
-      return NextResponse.json(
-        {
-          error:
-            "Razorpay online payments are not active yet. Merchant credentials (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) must be configured first.",
-        },
-        { status: 503 }
       );
     }
 
@@ -102,7 +89,7 @@ export async function POST(request: Request) {
         postal_code: addr.postal_code.trim(),
         country: addr.country?.trim() || "India",
       },
-      p_payment_method: body.paymentMethod,
+      p_payment_method: "cod",
       p_items: sanitizedItems,
       p_customer_notes: body.customerNotes?.trim() || null,
       p_cod_enabled: codEnabled,

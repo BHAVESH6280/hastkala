@@ -2,7 +2,7 @@ import React from "react";
 import type { Metadata } from "next";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { isCodEnabled, isRazorpayConfigured } from "@/lib/payments/razorpay";
+import { isCodEnabled } from "@/lib/payments/config";
 import type { Address } from "@/types/database";
 import { CheckoutClient } from "@/components/checkout/CheckoutClient";
 
@@ -33,7 +33,6 @@ export default async function CheckoutPage() {
       <CheckoutClient
         initialAddresses={addresses}
         codEnabled={isCodEnabled()}
-        razorpayConfigured={isRazorpayConfigured()}
       />
     </div>
   );

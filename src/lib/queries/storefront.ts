@@ -157,12 +157,7 @@ export async function getProductReviews(
 
   const { data, error } = await supabase
     .from("product_reviews")
-    .select(
-      `
-      *,
-      profile:profiles (full_name, avatar_url)
-    `
-    )
+    .select("*")
     .eq("product_id", productId)
     .eq("status", "published")
     .order("created_at", { ascending: false });

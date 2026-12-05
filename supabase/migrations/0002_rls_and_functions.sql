@@ -172,6 +172,11 @@ BEGIN
   ORDER BY o.created_at DESC
   LIMIT 1;
 
+  SELECT COALESCE(NULLIF(trim(full_name), ''), 'HASTKALA Patron')
+  INTO NEW.reviewer_name
+  FROM public.profiles
+  WHERE id = NEW.user_id;
+
   NEW.order_id := v_order_id;
   NEW.is_verified_purchase := (v_order_id IS NOT NULL);
   RETURN NEW;
@@ -205,19 +210,22 @@ ALTER TABLE public.contact_messages ENABLE ROW LEVEL SECURITY;
 -- ---------------------------------------------------------------------------
 
 -- PROFILES
-CREATE POLICY "Public can view basic profiles for reviews/artisans"
+CREATE POLICY "Users read own profile and admins read all"
   ON public.profiles FOR SELECT
-  USING (true);
+  TO authenticated
+  USING ((select auth.uid()) = id OR public.has_role((select auth.uid()), 'admin'));
 
 CREATE POLICY "Users can update own profile"
   ON public.profiles FOR UPDATE
-  USING (auth.uid() = id)
-  WITH CHECK (auth.uid() = id);
+  TO authenticated
+  USING ((select auth.uid()) = id)
+  WITH CHECK ((select auth.uid()) = id);
 
 CREATE POLICY "Admins can manage profiles"
   ON public.profiles FOR ALL
-  USING (public.has_role(auth.uid(), 'admin'))
-  WITH CHECK (public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING (public.has_role((select auth.uid()), 'admin'))
+  WITH CHECK (public.has_role((select auth.uid()), 'admin'));
 
 -- USER ROLES
 CREATE POLICY "Users can read own roles"
@@ -429,11 +437,11 @@ BEGIN
     RAISE EXCEPTION 'Authentication required to place an order';
   END IF;
 
-  IF p_payment_method NOT IN ('cod', 'razorpay') THEN
-    RAISE EXCEPTION 'Invalid payment method';
+  IF p_payment_method <> 'cod' THEN
+    RAISE EXCEPTION 'Invalid payment method. Only Cash on Delivery (cod) is supported.';
   END IF;
 
-  IF p_payment_method = 'cod' AND NOT p_cod_enabled THEN
+  IF NOT p_cod_enabled THEN
     RAISE EXCEPTION 'Cash on Delivery is currently disabled';
   END IF;
 
@@ -531,7 +539,7 @@ BEGIN
       jsonb_build_object(
         'status', 'placed',
         'timestamp', now(),
-        'note', CASE WHEN p_payment_method = 'cod' THEN 'Order placed with Cash on Delivery' ELSE 'Order initiated awaiting Razorpay payment' END
+        'note', 'Order placed with Cash on Delivery'
       )
     )
   )
@@ -642,10 +650,8 @@ BEGIN
     jsonb_build_object('order_id', v_order_id, 'order_number', v_order_number)
   );
 
-  -- Clear user's server-side cart on COD placement
-  IF p_payment_method = 'cod' THEN
-    DELETE FROM public.cart_items WHERE user_id = v_uid;
-  END IF;
+  -- Clear user's server-side cart on placement
+  DELETE FROM public.cart_items WHERE user_id = v_uid;
 
   RETURN QUERY SELECT
     v_order_id,
@@ -827,3 +833,13 @@ BEGIN
   );
 END;
 $$;
+
+-- Restrict RPC function execution to authenticated users only
+REVOKE ALL ON FUNCTION public.create_order_atomic(jsonb, text, jsonb, text, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.create_order_atomic(jsonb, text, jsonb, text, boolean) TO authenticated;
+
+REVOKE ALL ON FUNCTION public.admin_review_artisan(uuid, text, text, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_review_artisan(uuid, text, text, boolean) TO authenticated;
+
+REVOKE ALL ON FUNCTION public.update_order_item_fulfillment(uuid, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.update_order_item_fulfillment(uuid, text, text, text) TO authenticated;

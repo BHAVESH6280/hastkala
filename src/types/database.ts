@@ -18,7 +18,7 @@ export type OrderStatus =
   | "delivered"
   | "cancelled";
 
-export type PaymentMethod = "cod" | "razorpay";
+export type PaymentMethod = "cod";
 
 export type PaymentStatus =
   | "pending"
@@ -139,6 +139,7 @@ export interface ProductReview {
   rating: number;
   title: string;
   comment: string;
+  reviewer_name?: string | null;
   is_verified_purchase: boolean;
   status: ReviewStatus;
   moderation_note: string | null;
@@ -198,9 +199,6 @@ export interface Order {
   subtotal_inr: number;
   shipping_inr: number;
   total_inr: number;
-  razorpay_order_id: string | null;
-  razorpay_payment_id: string | null;
-  razorpay_signature: string | null;
   customer_notes: string | null;
   tracking_number: string | null;
   courier_name: string | null;
