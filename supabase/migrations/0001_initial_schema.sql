@@ -1,8 +1,9 @@
 -- HASTKALA Initial Database Schema
--- Fresh, clean PostgreSQL schema for Supabase
+-- PostgreSQL / Supabase best-practices hardened schema
 
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-CREATE EXTENSION IF NOT EXISTS "pg_trgm";
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS "pgcrypto" WITH SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS "pg_trgm" WITH SCHEMA extensions;
 
 -- ---------------------------------------------------------------------------
 -- 1. PROFILES
@@ -32,6 +33,7 @@ CREATE TABLE IF NOT EXISTS public.user_roles (
 
 CREATE INDEX IF NOT EXISTS idx_user_roles_user_id ON public.user_roles(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_roles_role ON public.user_roles(role);
+CREATE INDEX IF NOT EXISTS idx_user_roles_assigned_by ON public.user_roles(assigned_by);
 
 -- ---------------------------------------------------------------------------
 -- 3. CATEGORIES
@@ -84,6 +86,7 @@ CREATE INDEX IF NOT EXISTS idx_artisan_profiles_status ON public.artisan_profile
 CREATE INDEX IF NOT EXISTS idx_artisan_profiles_slug ON public.artisan_profiles(slug);
 CREATE INDEX IF NOT EXISTS idx_artisan_profiles_state ON public.artisan_profiles(location_state);
 CREATE INDEX IF NOT EXISTS idx_artisan_profiles_craft ON public.artisan_profiles(craft_specialization);
+CREATE INDEX IF NOT EXISTS idx_artisan_profiles_reviewed_by ON public.artisan_profiles(reviewed_by);
 
 -- ---------------------------------------------------------------------------
 -- 5. PRODUCTS
@@ -126,7 +129,7 @@ CREATE INDEX IF NOT EXISTS idx_products_visibility ON public.products(is_active,
 CREATE INDEX IF NOT EXISTS idx_products_price ON public.products(price_inr);
 CREATE INDEX IF NOT EXISTS idx_products_rating ON public.products(avg_rating DESC);
 CREATE INDEX IF NOT EXISTS idx_products_created_at ON public.products(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_products_title_trgm ON public.products USING gin (title gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_products_title_trgm ON public.products USING gin (title extensions.gin_trgm_ops);
 
 -- ---------------------------------------------------------------------------
 -- 6. ADDRESSES
@@ -223,6 +226,7 @@ CREATE TABLE IF NOT EXISTS public.product_reviews (
 
 CREATE INDEX IF NOT EXISTS idx_reviews_product ON public.product_reviews(product_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reviews_user ON public.product_reviews(user_id);
+CREATE INDEX IF NOT EXISTS idx_reviews_order_id ON public.product_reviews(order_id);
 
 -- ---------------------------------------------------------------------------
 -- 10. WISHLISTS
@@ -236,6 +240,7 @@ CREATE TABLE IF NOT EXISTS public.wishlists (
 );
 
 CREATE INDEX IF NOT EXISTS idx_wishlists_user ON public.wishlists(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_wishlists_product ON public.wishlists(product_id);
 
 -- ---------------------------------------------------------------------------
 -- 11. CART ITEMS (Persistent authenticated cart)
@@ -251,6 +256,7 @@ CREATE TABLE IF NOT EXISTS public.cart_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_cart_items_user ON public.cart_items(user_id);
+CREATE INDEX IF NOT EXISTS idx_cart_items_product ON public.cart_items(product_id);
 
 -- ---------------------------------------------------------------------------
 -- 12. NOTIFICATIONS
@@ -283,13 +289,15 @@ CREATE TABLE IF NOT EXISTS public.contact_messages (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE INDEX IF NOT EXISTS idx_contact_messages_user ON public.contact_messages(user_id);
+
 -- ---------------------------------------------------------------------------
 -- TRIGGERS: updated_at, auth.users sync, rating aggregation
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path = public
+SET search_path = ''
 AS $$
 BEGIN
   NEW.updated_at = now();
@@ -327,7 +335,7 @@ CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 BEGIN
   INSERT INTO public.profiles (id, email, full_name, preferred_locale)
@@ -357,7 +365,7 @@ CREATE TRIGGER on_auth_user_created
 CREATE OR REPLACE FUNCTION public.ensure_single_default_address()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path = public
+SET search_path = ''
 AS $$
 BEGIN
   IF NEW.is_default THEN
@@ -381,7 +389,7 @@ CREATE OR REPLACE FUNCTION public.recalculate_product_rating()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   target_product_id uuid;

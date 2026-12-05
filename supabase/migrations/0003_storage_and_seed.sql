@@ -26,7 +26,7 @@ CREATE POLICY "Users upload to own folder in HASTKALA buckets"
   TO authenticated
   WITH CHECK (
     bucket_id IN ('product-images', 'artisan-media', 'avatars')
-    AND (storage.foldername(name))[1] = auth.uid()::text
+    AND (storage.foldername(name))[1] = (select auth.uid())::text
   );
 
 DROP POLICY IF EXISTS "Users update own objects in HASTKALA buckets" ON storage.objects;
@@ -35,7 +35,7 @@ CREATE POLICY "Users update own objects in HASTKALA buckets"
   TO authenticated
   USING (
     bucket_id IN ('product-images', 'artisan-media', 'avatars')
-    AND (storage.foldername(name))[1] = auth.uid()::text
+    AND (storage.foldername(name))[1] = (select auth.uid())::text
   );
 
 DROP POLICY IF EXISTS "Users delete own objects in HASTKALA buckets" ON storage.objects;
@@ -45,8 +45,8 @@ CREATE POLICY "Users delete own objects in HASTKALA buckets"
   USING (
     bucket_id IN ('product-images', 'artisan-media', 'avatars')
     AND (
-      (storage.foldername(name))[1] = auth.uid()::text
-      OR public.has_role(auth.uid(), 'admin')
+      (storage.foldername(name))[1] = (select auth.uid())::text
+      OR (select private.is_admin())
     )
   );
 

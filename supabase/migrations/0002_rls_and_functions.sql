@@ -1,68 +1,77 @@
--- HASTKALA Row Level Security, Authorization Helpers, and Atomic Database Functions
+-- HASTKALA Row Level Security, Private Authorization Helpers, and Atomic RPC Functions
 
 -- ---------------------------------------------------------------------------
--- 1. SECURITY DEFINER HELPER FUNCTIONS (prevent RLS recursion)
+-- 1. PRIVATE SCHEMA & SECURITY DEFINER HELPERS (non-exposed, prevents RLS recursion)
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.has_role(uid uuid, role_name text)
+CREATE SCHEMA IF NOT EXISTS private;
+REVOKE ALL ON SCHEMA private FROM PUBLIC;
+GRANT USAGE ON SCHEMA private TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.is_admin()
 RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
   SELECT EXISTS (
     SELECT 1
     FROM public.user_roles ur
-    WHERE ur.user_id = uid
-      AND ur.role = role_name
+    WHERE ur.user_id = (select auth.uid())
+      AND ur.role = 'admin'
   );
 $$;
 
-CREATE OR REPLACE FUNCTION public.is_artisan_owner(p_artisan_id uuid, uid uuid)
+CREATE OR REPLACE FUNCTION private.is_artisan_owner(p_artisan_id uuid)
 RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
   SELECT EXISTS (
     SELECT 1
     FROM public.artisan_profiles ap
     WHERE ap.id = p_artisan_id
-      AND ap.user_id = uid
+      AND ap.user_id = (select auth.uid())
   );
 $$;
 
-CREATE OR REPLACE FUNCTION public.is_artisan_for_order(p_order_id uuid, uid uuid)
+CREATE OR REPLACE FUNCTION private.is_artisan_for_order(p_order_id uuid)
 RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
   SELECT EXISTS (
     SELECT 1
     FROM public.order_items oi
     JOIN public.artisan_profiles ap ON ap.id = oi.artisan_id
     WHERE oi.order_id = p_order_id
-      AND ap.user_id = uid
+      AND ap.user_id = (select auth.uid())
   );
 $$;
 
-CREATE OR REPLACE FUNCTION public.is_customer_for_order(p_order_id uuid, uid uuid)
+CREATE OR REPLACE FUNCTION private.is_customer_for_order(p_order_id uuid)
 RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
   SELECT EXISTS (
     SELECT 1
     FROM public.orders o
     WHERE o.id = p_order_id
-      AND o.customer_id = uid
+      AND o.customer_id = (select auth.uid())
   );
 $$;
+
+GRANT EXECUTE ON FUNCTION private.is_admin() TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION private.is_artisan_owner(uuid) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION private.is_artisan_for_order(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION private.is_customer_for_order(uuid) TO authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 2. PROTECTION TRIGGERS (prevent client privilege escalation via REST)
@@ -71,10 +80,10 @@ CREATE OR REPLACE FUNCTION public.protect_artisan_admin_fields()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 BEGIN
-  IF auth.uid() IS NOT NULL AND NOT public.has_role(auth.uid(), 'admin') THEN
+  IF (select auth.uid()) IS NOT NULL AND NOT private.is_admin() THEN
     IF TG_OP = 'INSERT' THEN
       NEW.application_status := 'pending';
       NEW.verified_badge := false;
@@ -82,7 +91,6 @@ BEGIN
       NEW.reviewed_by := NULL;
       NEW.reviewed_at := NULL;
     ELSIF TG_OP = 'UPDATE' THEN
-      -- Allow re-applying from rejected -> pending, otherwise keep admin-controlled columns intact
       IF OLD.application_status = 'rejected' AND NEW.application_status = 'pending' THEN
         NEW.rejection_reason := NULL;
         NEW.reviewed_by := NULL;
@@ -110,10 +118,10 @@ CREATE OR REPLACE FUNCTION public.protect_product_moderation_fields()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 BEGIN
-  IF auth.uid() IS NOT NULL AND NOT public.has_role(auth.uid(), 'admin') THEN
+  IF (select auth.uid()) IS NOT NULL AND NOT private.is_admin() THEN
     IF TG_OP = 'INSERT' THEN
       NEW.moderation_status := 'pending';
       NEW.moderation_note := NULL;
@@ -121,7 +129,6 @@ BEGIN
       NEW.avg_rating := 0.00;
       NEW.review_count := 0;
     ELSIF TG_OP = 'UPDATE' THEN
-      -- If product was rejected and seller updates it, move back to pending for re-review
       IF OLD.moderation_status = 'rejected' AND NEW.moderation_status = 'pending' THEN
         NEW.moderation_note := NULL;
       ELSE
@@ -147,12 +154,12 @@ CREATE OR REPLACE FUNCTION public.enrich_product_review()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   v_order_id uuid;
 BEGIN
-  IF auth.uid() IS NOT NULL AND NOT public.has_role(auth.uid(), 'admin') THEN
+  IF (select auth.uid()) IS NOT NULL AND NOT private.is_admin() THEN
     IF TG_OP = 'INSERT' THEN
       NEW.status := 'published';
       NEW.moderation_note := NULL;
@@ -172,10 +179,10 @@ BEGIN
   ORDER BY o.created_at DESC
   LIMIT 1;
 
-  SELECT COALESCE(NULLIF(trim(full_name), ''), 'HASTKALA Patron')
+  SELECT COALESCE(NULLIF(trim(p.full_name), ''), 'HASTKALA Patron')
   INTO NEW.reviewer_name
-  FROM public.profiles
-  WHERE id = NEW.user_id;
+  FROM public.profiles p
+  WHERE p.id = NEW.user_id;
 
   NEW.order_id := v_order_id;
   NEW.is_verified_purchase := (v_order_id IS NOT NULL);
@@ -206,71 +213,91 @@ ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.contact_messages ENABLE ROW LEVEL SECURITY;
 
 -- ---------------------------------------------------------------------------
--- 4. RLS POLICIES
+-- 4. RLS POLICIES (single permissive policy per action, (select auth.uid()) cached)
 -- ---------------------------------------------------------------------------
 
 -- PROFILES
 CREATE POLICY "Users read own profile and admins read all"
   ON public.profiles FOR SELECT
   TO authenticated
-  USING ((select auth.uid()) = id OR public.has_role((select auth.uid()), 'admin'));
+  USING ((select auth.uid()) = id OR (select private.is_admin()));
 
-CREATE POLICY "Users can update own profile"
+CREATE POLICY "Users and admins update profiles"
   ON public.profiles FOR UPDATE
   TO authenticated
-  USING ((select auth.uid()) = id)
-  WITH CHECK ((select auth.uid()) = id);
-
-CREATE POLICY "Admins can manage profiles"
-  ON public.profiles FOR ALL
-  TO authenticated
-  USING (public.has_role((select auth.uid()), 'admin'))
-  WITH CHECK (public.has_role((select auth.uid()), 'admin'));
+  USING ((select auth.uid()) = id OR (select private.is_admin()))
+  WITH CHECK ((select auth.uid()) = id OR (select private.is_admin()));
 
 -- USER ROLES
-CREATE POLICY "Users can read own roles"
+CREATE POLICY "Users read own roles and admins read all"
   ON public.user_roles FOR SELECT
-  USING (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select auth.uid()) = user_id OR (select private.is_admin()));
 
-CREATE POLICY "Admins can manage user roles"
-  ON public.user_roles FOR ALL
-  USING (public.has_role(auth.uid(), 'admin'))
-  WITH CHECK (public.has_role(auth.uid(), 'admin'));
+CREATE POLICY "Admins insert user roles"
+  ON public.user_roles FOR INSERT
+  TO authenticated
+  WITH CHECK ((select private.is_admin()));
+
+CREATE POLICY "Admins update user roles"
+  ON public.user_roles FOR UPDATE
+  TO authenticated
+  USING ((select private.is_admin()))
+  WITH CHECK ((select private.is_admin()));
+
+CREATE POLICY "Admins delete user roles"
+  ON public.user_roles FOR DELETE
+  TO authenticated
+  USING ((select private.is_admin()));
 
 -- CATEGORIES
-CREATE POLICY "Public can read active categories"
+CREATE POLICY "Public read active categories and admins read all"
   ON public.categories FOR SELECT
-  USING (is_active = true OR public.has_role(auth.uid(), 'admin'));
+  USING (is_active = true OR (select private.is_admin()));
 
-CREATE POLICY "Admins can manage categories"
-  ON public.categories FOR ALL
-  USING (public.has_role(auth.uid(), 'admin'))
-  WITH CHECK (public.has_role(auth.uid(), 'admin'));
+CREATE POLICY "Admins insert categories"
+  ON public.categories FOR INSERT
+  TO authenticated
+  WITH CHECK ((select private.is_admin()));
+
+CREATE POLICY "Admins update categories"
+  ON public.categories FOR UPDATE
+  TO authenticated
+  USING ((select private.is_admin()))
+  WITH CHECK ((select private.is_admin()));
+
+CREATE POLICY "Admins delete categories"
+  ON public.categories FOR DELETE
+  TO authenticated
+  USING ((select private.is_admin()));
 
 -- ARTISAN PROFILES
-CREATE POLICY "Public can read approved artisans, owners & admins see own/all"
+CREATE POLICY "Public read approved artisans, owners & admins see own/all"
   ON public.artisan_profiles FOR SELECT
   USING (
     application_status = 'approved'
-    OR auth.uid() = user_id
-    OR public.has_role(auth.uid(), 'admin')
+    OR (select auth.uid()) = user_id
+    OR (select private.is_admin())
   );
 
-CREATE POLICY "Authenticated users can submit own artisan application"
+CREATE POLICY "Authenticated users submit own artisan application"
   ON public.artisan_profiles FOR INSERT
-  WITH CHECK (auth.uid() = user_id);
+  TO authenticated
+  WITH CHECK ((select auth.uid()) = user_id);
 
-CREATE POLICY "Artisan owners can update own profile"
+CREATE POLICY "Artisan owners and admins update artisan profiles"
   ON public.artisan_profiles FOR UPDATE
-  USING (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'))
-  WITH CHECK (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select auth.uid()) = user_id OR (select private.is_admin()))
+  WITH CHECK ((select auth.uid()) = user_id OR (select private.is_admin()));
 
-CREATE POLICY "Admins can delete artisan profiles"
+CREATE POLICY "Admins delete artisan profiles"
   ON public.artisan_profiles FOR DELETE
-  USING (public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select private.is_admin()));
 
 -- PRODUCTS
-CREATE POLICY "Public can read approved active products from approved artisans"
+CREATE POLICY "Public read approved active products; owners & admins read all"
   ON public.products FOR SELECT
   USING (
     (
@@ -281,125 +308,195 @@ CREATE POLICY "Public can read approved active products from approved artisans"
         WHERE ap.id = products.artisan_id AND ap.application_status = 'approved'
       )
     )
-    OR public.is_artisan_owner(artisan_id, auth.uid())
-    OR public.has_role(auth.uid(), 'admin')
+    OR (select private.is_artisan_owner(artisan_id))
+    OR (select private.is_admin())
   );
 
-CREATE POLICY "Approved artisans can insert own products"
+CREATE POLICY "Approved artisans insert own products"
   ON public.products FOR INSERT
+  TO authenticated
   WITH CHECK (
-    public.is_artisan_owner(artisan_id, auth.uid())
+    (select private.is_artisan_owner(artisan_id))
     AND EXISTS (
       SELECT 1 FROM public.artisan_profiles ap
       WHERE ap.id = artisan_id AND ap.application_status = 'approved'
     )
   );
 
-CREATE POLICY "Artisans can update own products and admins can update any"
+CREATE POLICY "Artisans update own products and admins update any"
   ON public.products FOR UPDATE
-  USING (public.is_artisan_owner(artisan_id, auth.uid()) OR public.has_role(auth.uid(), 'admin'))
-  WITH CHECK (public.is_artisan_owner(artisan_id, auth.uid()) OR public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select private.is_artisan_owner(artisan_id)) OR (select private.is_admin()))
+  WITH CHECK ((select private.is_artisan_owner(artisan_id)) OR (select private.is_admin()));
 
-CREATE POLICY "Artisans can delete own products and admins can delete any"
+CREATE POLICY "Artisans delete own products and admins delete any"
   ON public.products FOR DELETE
-  USING (public.is_artisan_owner(artisan_id, auth.uid()) OR public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select private.is_artisan_owner(artisan_id)) OR (select private.is_admin()));
 
 -- ADDRESSES
-CREATE POLICY "Users manage own addresses"
-  ON public.addresses FOR ALL
-  USING (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'))
-  WITH CHECK (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'));
+CREATE POLICY "Users and admins read addresses"
+  ON public.addresses FOR SELECT
+  TO authenticated
+  USING ((select auth.uid()) = user_id OR (select private.is_admin()));
+
+CREATE POLICY "Users and admins insert addresses"
+  ON public.addresses FOR INSERT
+  TO authenticated
+  WITH CHECK ((select auth.uid()) = user_id OR (select private.is_admin()));
+
+CREATE POLICY "Users and admins update addresses"
+  ON public.addresses FOR UPDATE
+  TO authenticated
+  USING ((select auth.uid()) = user_id OR (select private.is_admin()))
+  WITH CHECK ((select auth.uid()) = user_id OR (select private.is_admin()));
+
+CREATE POLICY "Users and admins delete addresses"
+  ON public.addresses FOR DELETE
+  TO authenticated
+  USING ((select auth.uid()) = user_id OR (select private.is_admin()));
 
 -- ORDERS
-CREATE POLICY "Customers, involved artisans, and admins can read orders"
+CREATE POLICY "Customers, involved artisans, and admins read orders"
   ON public.orders FOR SELECT
+  TO authenticated
   USING (
-    customer_id = auth.uid()
-    OR public.has_role(auth.uid(), 'admin')
-    OR public.is_artisan_for_order(id, auth.uid())
+    customer_id = (select auth.uid())
+    OR (select private.is_admin())
+    OR (select private.is_artisan_for_order(id))
   );
 
-CREATE POLICY "Admins can update orders"
+CREATE POLICY "Admins update orders"
   ON public.orders FOR UPDATE
-  USING (public.has_role(auth.uid(), 'admin'))
-  WITH CHECK (public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select private.is_admin()))
+  WITH CHECK ((select private.is_admin()));
 
 -- ORDER ITEMS
-CREATE POLICY "Customers, owning artisans, and admins can read order items"
+CREATE POLICY "Customers, owning artisans, and admins read order items"
   ON public.order_items FOR SELECT
+  TO authenticated
   USING (
-    public.is_customer_for_order(order_id, auth.uid())
-    OR public.is_artisan_owner(artisan_id, auth.uid())
-    OR public.has_role(auth.uid(), 'admin')
+    (select private.is_customer_for_order(order_id))
+    OR (select private.is_artisan_owner(artisan_id))
+    OR (select private.is_admin())
   );
 
 -- PRODUCT REVIEWS
-CREATE POLICY "Public can read published reviews; owners & admins read all"
+CREATE POLICY "Public read published reviews; owners & admins read all"
   ON public.product_reviews FOR SELECT
   USING (
     status = 'published'
-    OR user_id = auth.uid()
-    OR public.has_role(auth.uid(), 'admin')
+    OR user_id = (select auth.uid())
+    OR (select private.is_admin())
   );
 
-CREATE POLICY "Authenticated users can create own reviews"
+CREATE POLICY "Authenticated users create own reviews"
   ON public.product_reviews FOR INSERT
-  WITH CHECK (auth.uid() = user_id);
+  TO authenticated
+  WITH CHECK ((select auth.uid()) = user_id);
 
-CREATE POLICY "Users can update own reviews; admins can moderate any"
+CREATE POLICY "Users update own reviews; admins moderate any"
   ON public.product_reviews FOR UPDATE
-  USING (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'))
-  WITH CHECK (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select auth.uid()) = user_id OR (select private.is_admin()))
+  WITH CHECK ((select auth.uid()) = user_id OR (select private.is_admin()));
 
-CREATE POLICY "Users can delete own reviews; admins can delete any"
+CREATE POLICY "Users delete own reviews; admins delete any"
   ON public.product_reviews FOR DELETE
-  USING (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select auth.uid()) = user_id OR (select private.is_admin()));
 
 -- WISHLISTS
-CREATE POLICY "Users manage own wishlists"
-  ON public.wishlists FOR ALL
-  USING (auth.uid() = user_id)
-  WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "Users read own wishlists"
+  ON public.wishlists FOR SELECT
+  TO authenticated
+  USING ((select auth.uid()) = user_id);
+
+CREATE POLICY "Users insert own wishlists"
+  ON public.wishlists FOR INSERT
+  TO authenticated
+  WITH CHECK ((select auth.uid()) = user_id);
+
+CREATE POLICY "Users delete own wishlists"
+  ON public.wishlists FOR DELETE
+  TO authenticated
+  USING ((select auth.uid()) = user_id);
 
 -- CART ITEMS
-CREATE POLICY "Users manage own cart items"
-  ON public.cart_items FOR ALL
-  USING (auth.uid() = user_id)
-  WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "Users read own cart items"
+  ON public.cart_items FOR SELECT
+  TO authenticated
+  USING ((select auth.uid()) = user_id);
+
+CREATE POLICY "Users insert own cart items"
+  ON public.cart_items FOR INSERT
+  TO authenticated
+  WITH CHECK ((select auth.uid()) = user_id);
+
+CREATE POLICY "Users update own cart items"
+  ON public.cart_items FOR UPDATE
+  TO authenticated
+  USING ((select auth.uid()) = user_id)
+  WITH CHECK ((select auth.uid()) = user_id);
+
+CREATE POLICY "Users delete own cart items"
+  ON public.cart_items FOR DELETE
+  TO authenticated
+  USING ((select auth.uid()) = user_id);
 
 -- NOTIFICATIONS
-CREATE POLICY "Users read and update own notifications"
+CREATE POLICY "Users read own notifications and admins read all"
   ON public.notifications FOR SELECT
-  USING (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select auth.uid()) = user_id OR (select private.is_admin()));
 
-CREATE POLICY "Users mark own notifications read"
+CREATE POLICY "Users mark own notifications read and admins update any"
   ON public.notifications FOR UPDATE
-  USING (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'))
-  WITH CHECK (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select auth.uid()) = user_id OR (select private.is_admin()))
+  WITH CHECK ((select auth.uid()) = user_id OR (select private.is_admin()));
 
-CREATE POLICY "Admins can create and delete notifications"
+CREATE POLICY "Admins insert notifications"
   ON public.notifications FOR INSERT
-  WITH CHECK (public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  WITH CHECK ((select private.is_admin()));
 
-CREATE POLICY "Users and admins can delete own/any notifications"
+CREATE POLICY "Users and admins delete notifications"
   ON public.notifications FOR DELETE
-  USING (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'));
+  TO authenticated
+  USING ((select auth.uid()) = user_id OR (select private.is_admin()));
 
 -- CONTACT MESSAGES
-CREATE POLICY "Anyone can submit contact messages"
+CREATE POLICY "Anyone can submit validated contact messages"
   ON public.contact_messages FOR INSERT
-  WITH CHECK (true);
+  WITH CHECK (
+    length(trim(name)) > 0
+    AND length(trim(email)) > 0
+    AND length(trim(message)) > 0
+    AND (user_id IS NULL OR user_id = (select auth.uid()))
+  );
 
-CREATE POLICY "Admins can view and manage contact messages"
-  ON public.contact_messages FOR ALL
-  USING (public.has_role(auth.uid(), 'admin'))
-  WITH CHECK (public.has_role(auth.uid(), 'admin'));
+CREATE POLICY "Admins read contact messages"
+  ON public.contact_messages FOR SELECT
+  TO authenticated
+  USING ((select private.is_admin()));
+
+CREATE POLICY "Admins update contact messages"
+  ON public.contact_messages FOR UPDATE
+  TO authenticated
+  USING ((select private.is_admin()))
+  WITH CHECK ((select private.is_admin()));
+
+CREATE POLICY "Admins delete contact messages"
+  ON public.contact_messages FOR DELETE
+  TO authenticated
+  USING ((select private.is_admin()));
 
 -- ---------------------------------------------------------------------------
 -- 5. ATOMIC DATABASE RPC FUNCTIONS
 -- ---------------------------------------------------------------------------
 
--- Atomic, server-authoritative order creation with stock validation & notifications
 CREATE OR REPLACE FUNCTION public.create_order_atomic(
   p_shipping_address jsonb,
   p_payment_method text,
@@ -418,7 +515,7 @@ RETURNS TABLE (
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   v_uid uuid := auth.uid();
@@ -430,7 +527,6 @@ DECLARE
   v_item record;
   v_prod record;
   v_new_stock integer;
-  v_artisan_user_id uuid;
   v_admin_row record;
 BEGIN
   IF v_uid IS NULL THEN
@@ -453,7 +549,6 @@ BEGIN
     RAISE EXCEPTION 'Order must contain at least one item';
   END IF;
 
-  -- Lock and validate items in deterministic order to avoid deadlocks
   FOR v_item IN
     SELECT
       (elem->>'product_id')::uuid AS product_id,
@@ -501,7 +596,6 @@ BEGIN
     v_subtotal := v_subtotal + (v_prod.price_inr * v_item.quantity);
   END LOOP;
 
-  -- Free shipping above Rs 1,499
   IF v_subtotal >= 1499 THEN
     v_shipping := 0;
   ELSE
@@ -528,7 +622,7 @@ BEGIN
     v_order_number,
     v_uid,
     p_shipping_address,
-    p_payment_method,
+    'cod',
     'pending',
     'placed',
     v_subtotal,
@@ -545,7 +639,6 @@ BEGIN
   )
   RETURNING id INTO v_order_id;
 
-  -- Deduct stock, insert order_items, notify artisans & trigger low-stock alerts
   FOR v_item IN
     SELECT
       (elem->>'product_id')::uuid AS product_id,
@@ -600,7 +693,6 @@ BEGIN
       'placed'
     );
 
-    -- Notify artisan of new order
     INSERT INTO public.notifications (user_id, type, title, message, link, metadata)
     VALUES (
       v_prod.artisan_user_id,
@@ -611,7 +703,6 @@ BEGIN
       jsonb_build_object('order_id', v_order_id, 'order_number', v_order_number, 'product_id', v_prod.id)
     );
 
-    -- Low stock alert to artisan & admins
     IF v_new_stock <= v_prod.low_stock_threshold THEN
       INSERT INTO public.notifications (user_id, type, title, message, link, metadata)
       VALUES (
@@ -639,7 +730,6 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- Notify customer
   INSERT INTO public.notifications (user_id, type, title, message, link, metadata)
   VALUES (
     v_uid,
@@ -650,7 +740,6 @@ BEGIN
     jsonb_build_object('order_id', v_order_id, 'order_number', v_order_number)
   );
 
-  -- Clear user's server-side cart on placement
   DELETE FROM public.cart_items WHERE user_id = v_uid;
 
   RETURN QUERY SELECT
@@ -664,7 +753,6 @@ BEGIN
 END;
 $$;
 
--- Admin artisan approval / rejection / suspension workflow
 CREATE OR REPLACE FUNCTION public.admin_review_artisan(
   p_artisan_id uuid,
   p_status text,
@@ -674,14 +762,14 @@ CREATE OR REPLACE FUNCTION public.admin_review_artisan(
 RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   v_uid uuid := auth.uid();
   v_artisan_user_id uuid;
   v_studio_name text;
 BEGIN
-  IF v_uid IS NULL OR NOT public.has_role(v_uid, 'admin') THEN
+  IF v_uid IS NULL OR NOT private.is_admin() THEN
     RAISE EXCEPTION 'Admin privileges required';
   END IF;
 
@@ -735,7 +823,6 @@ BEGIN
 END;
 $$;
 
--- Seller or Admin fulfillment update on order_items + parent order status sync
 CREATE OR REPLACE FUNCTION public.update_order_item_fulfillment(
   p_order_item_id uuid,
   p_status text,
@@ -745,7 +832,7 @@ CREATE OR REPLACE FUNCTION public.update_order_item_fulfillment(
 RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   v_uid uuid := auth.uid();
@@ -772,12 +859,11 @@ BEGIN
     RAISE EXCEPTION 'Order item not found';
   END IF;
 
-  v_is_admin := public.has_role(v_uid, 'admin');
+  v_is_admin := private.is_admin();
   IF NOT v_is_admin AND v_item.artisan_user_id <> v_uid THEN
     RAISE EXCEPTION 'Not authorized to update this order item';
   END IF;
 
-  -- Restore stock if transitioning into cancelled for the first time
   IF p_status = 'cancelled' AND v_item.fulfillment_status <> 'cancelled' THEN
     UPDATE public.products
     SET stock_quantity = stock_quantity + v_item.quantity
@@ -792,7 +878,6 @@ BEGIN
 
   SELECT * INTO v_order FROM public.orders WHERE id = v_item.order_id;
 
-  -- Derive aggregate parent order_status from item states
   SELECT
     CASE
       WHEN COUNT(*) = COUNT(*) FILTER (WHERE fulfillment_status = 'cancelled') THEN 'cancelled'
@@ -821,7 +906,6 @@ BEGIN
       )
   WHERE id = v_item.order_id;
 
-  -- Notify customer
   INSERT INTO public.notifications (user_id, type, title, message, link, metadata)
   VALUES (
     v_order.customer_id,
@@ -834,7 +918,6 @@ BEGIN
 END;
 $$;
 
--- Restrict RPC function execution to authenticated users only
 REVOKE ALL ON FUNCTION public.create_order_atomic(jsonb, text, jsonb, text, boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.create_order_atomic(jsonb, text, jsonb, text, boolean) TO authenticated;
 
