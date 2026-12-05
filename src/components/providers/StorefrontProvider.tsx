@@ -232,15 +232,28 @@ export function StorefrontProvider({
   }, [loadAuthenticatedState]);
 
   useEffect(() => {
-    refreshSessionData();
-    if (!isSupabaseConfigured()) return;
+    let active = true;
+    const init = async () => {
+      await Promise.resolve();
+      if (active) {
+        await refreshSessionData();
+      }
+    };
+    void init();
+
+    if (!isSupabaseConfigured()) {
+      return () => {
+        active = false;
+      };
+    }
 
     const supabase = createClient();
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event: string, session: { user: { id: string } | null } | null) => {
+      if (!active) return;
       if (session?.user) {
-        refreshSessionData();
+        void refreshSessionData();
       } else {
         setUserId(null);
         setUserEmail(null);
@@ -254,7 +267,10 @@ export function StorefrontProvider({
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, [refreshSessionData]);
 
   const addToCart = useCallback(

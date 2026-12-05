@@ -1,6 +1,11 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useSyncExternalStore,
+} from "react";
 import type { Locale } from "@/types/database";
 import { dictionaries, type Dictionary } from "./dictionaries";
 
@@ -17,6 +22,28 @@ const LocaleContext = createContext<LocaleContextValue>({
 });
 
 const STORAGE_KEY = "hastkala_locale";
+const LOCALE_EVENT = "hastkala-locale-change";
+
+function subscribeLocale(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener(LOCALE_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(LOCALE_EVENT, callback);
+  };
+}
+
+function readClientLocale(): Locale {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved === "en" || saved === "hi") {
+      return saved;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return "en";
+}
 
 export function LocaleProvider({
   children,
@@ -25,29 +52,22 @@ export function LocaleProvider({
   children: React.ReactNode;
   initialLocale?: Locale;
 }) {
-  const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const locale = useSyncExternalStore(
+    subscribeLocale,
+    readClientLocale,
+    () => initialLocale
+  );
 
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved === "en" || saved === "hi") {
-        setLocaleState(saved);
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-  }, []);
-
-  const setLocale = (next: Locale) => {
-    setLocaleState(next);
+  const setLocale = useCallback((next: Locale) => {
     try {
       window.localStorage.setItem(STORAGE_KEY, next);
       document.cookie = `${STORAGE_KEY}=${next}; path=/; max-age=31536000; SameSite=Lax`;
       document.documentElement.lang = next;
+      window.dispatchEvent(new Event(LOCALE_EVENT));
     } catch {
-      // Ignore
+      // Ignore storage access errors
     }
-  };
+  }, []);
 
   return (
     <LocaleContext.Provider
