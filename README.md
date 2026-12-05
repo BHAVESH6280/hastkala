@@ -123,6 +123,9 @@ npm run build
 ## 8. Troubleshooting
 
 - **Login or email confirmation redirects to `localhost:3000` in production**: Ensure `NEXT_PUBLIC_SITE_URL` is set to your `https://...` Vercel URL and that exact `/auth/callback` URL is added under **Supabase Authentication → URL Configuration → Redirect URLs**.
+- **`429: email rate limit exceeded` during signup / confirmation**: Supabase's default built-in mailer on hosted projects is capped at 2 emails/hour project-wide and only sends to org members unless Custom SMTP is configured. To remove this limit:
+  1. **Production (Recommended)**: Configure a **Custom SMTP** provider (e.g., Resend, Brevo, SendGrid, or Amazon SES) in **Supabase Dashboard → Authentication → SMTP Settings**, then increase email rate limits under **Authentication → Rate Limits**.
+  2. **Local / Testing**: Toggle **Confirm email** off under **Supabase Dashboard → Authentication → Providers → Email** so signups receive an active session immediately without sending confirmation emails.
 - **"Supabase environment variables are not configured"**: Confirm `.env.local` (locally) or Vercel Environment Variables contain valid `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` values, then redeploy/restart the dev server.
 - **Empty categories or "table does not exist"**: Confirm all three migration files (`0001`, `0002`, `0003`) ran in order in the Supabase SQL Editor and that `public` is enabled under **Data API** settings.
 - **Image uploads fail in Seller Studio or Account**: Verify buckets `product-images`, `artisan-media`, and `avatars` exist (created by `0003_storage_and_seed.sql`), files are under 5 MB (2 MB for avatars), and MIME type is JPG, PNG, WebP, or AVIF.

@@ -236,7 +236,18 @@ export function AuthClient() {
         setMessage("Password reset instructions sent to your email.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed.");
+      const raw = err instanceof Error ? err.message : "Authentication failed.";
+      if (
+        raw.toLowerCase().includes("rate limit") ||
+        raw.toLowerCase().includes("429") ||
+        raw.toLowerCase().includes("seconds")
+      ) {
+        setError(
+          "Email rate limit exceeded: Supabase's built-in mailer allows only 2 emails/hour across hosted projects. Connect Custom SMTP in Supabase Authentication → SMTP Settings (and raise Authentication → Rate Limits) to remove this limit, or toggle 'Confirm email' off under Authentication → Providers → Email."
+        );
+      } else {
+        setError(raw);
+      }
     } finally {
       setSubmitting(false);
     }
