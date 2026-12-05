@@ -12,6 +12,8 @@ export interface ProductFilterParams {
   minPrice?: number;
   maxPrice?: number;
   minRating?: number;
+  inStockOnly?: boolean;
+  dealsOnly?: boolean;
   sort?: "newest" | "price_asc" | "price_desc" | "rating";
   artisanId?: string;
   featuredOnly?: boolean;
@@ -82,6 +84,12 @@ export async function getPublishedProducts(
   if (filters.featuredOnly) {
     query = query.eq("is_featured", true);
   }
+  if (filters.inStockOnly) {
+    query = query.gt("stock_quantity", 0);
+  }
+  if (filters.dealsOnly) {
+    query = query.not("compare_at_price_inr", "is", null);
+  }
   if (typeof filters.minPrice === "number" && !Number.isNaN(filters.minPrice)) {
     query = query.gte("price_inr", filters.minPrice);
   }
@@ -106,7 +114,9 @@ export async function getPublishedProducts(
       query = query.order("price_inr", { ascending: false });
       break;
     case "rating":
-      query = query.order("avg_rating", { ascending: false }).order("review_count", { ascending: false });
+      query = query
+        .order("avg_rating", { ascending: false })
+        .order("review_count", { ascending: false });
       break;
     case "newest":
     default:
@@ -117,9 +127,18 @@ export async function getPublishedProducts(
   const { data, count, error } = await query.range(from, to);
   if (error || !data) return { products: [], total: 0 };
 
+  let products = data as unknown as Product[];
+  if (filters.dealsOnly) {
+    products = products.filter(
+      (p) =>
+        p.compare_at_price_inr !== null &&
+        Number(p.compare_at_price_inr) > Number(p.price_inr)
+    );
+  }
+
   return {
-    products: data as unknown as Product[],
-    total: count ?? data.length,
+    products,
+    total: filters.dealsOnly ? products.length : count ?? products.length,
   };
 }
 
