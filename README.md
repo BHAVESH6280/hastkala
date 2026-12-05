@@ -1,36 +1,73 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# HASTKALA — Every craft has a story.
 
-## Getting Started
+A full-stack Indian handicrafts marketplace built from scratch with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, and **Supabase** (PostgreSQL, Auth, Storage, and Row Level Security), configured for **Netlify** deployment.
 
-First, run the development server:
+## Key Capabilities
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+- **Bilingual Storefront (English & Hindi)**: Curated editorial design in cream, terracotta, and earthy brown (`Cormorant Garamond`, `Plus Jakarta Sans`, and `Noto Sans Devanagari`).
+- **Customer Experience**: Live product search, category/price/rating filters, sorting, product detail pages with JSON-LD SEO, artisan studio pages, wishlist, persistent cart (guest `localStorage` synced into Supabase `cart_items` on sign-in), saved addresses, checkout, order history, order tracking timeline, verified-purchase product reviews, and notifications.
+- **6 Core Handicraft Categories**: Pottery & Ceramics, Textiles, Home Decor, Jewellery, Paintings, and Woodcraft.
+- **Artisan & Seller Studio**: Artisan registration & onboarding workflow, approval status tracking, studio profile & storytelling editor, product CRUD with Supabase Storage uploads (`product-images`, `artisan-media`), stock management, active/inactive toggles, sales overview, and order fulfillment updates.
+- **Admin Governance Console**: User & role management (`customer`, `artisan`, `admin`), artisan approval/verification/suspension, product moderation & stock alerts, category management, platform order updates, review moderation, analytics, and platform notifications.
+- **Payments Architecture**:
+  - **Cash on Delivery (COD)** enabled when `COD_ENABLED=true`.
+  - **Razorpay** server-side integration (`/api/payments/razorpay/create-order`, `/verify`, `/webhook`) with HMAC-SHA256 verification. Online payments remain disabled until real merchant credentials (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`) are supplied.
+
+## Environment Variables
+
+Copy `.env.example` to `.env.local` and configure:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
+SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+
+COD_ENABLED=true
+NEXT_PUBLIC_COD_ENABLED=true
+
+# Optional: Razorpay activates automatically once real keys are provided
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+RAZORPAY_WEBHOOK_SECRET=
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+> **Security Note:** Never expose `SUPABASE_SERVICE_ROLE_KEY` or `RAZORPAY_KEY_SECRET` with a `NEXT_PUBLIC_` prefix.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Supabase Setup
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Create a new Supabase project.
+2. Run the SQL migrations in order in the Supabase SQL Editor (or via Supabase CLI):
+   - `supabase/migrations/0001_initial_schema.sql`
+   - `supabase/migrations/0002_rls_and_functions.sql`
+   - `supabase/migrations/0003_storage_and_seed.sql`
+3. In **Supabase Authentication → URL Configuration**, add your Site URL (`http://localhost:3000` and your Netlify production URL) and Redirect URL `https://your-domain.netlify.app/auth/callback`.
+4. **Bootstrapping your first Admin user**:
+   Sign up via `/auth` on the site, then run in Supabase SQL Editor:
+   ```sql
+   INSERT INTO public.user_roles (user_id, role)
+   SELECT id, 'admin' FROM auth.users WHERE email = 'your-admin@example.com'
+   ON CONFLICT DO NOTHING;
+   ```
 
-## Learn More
+## Local Development & Verification
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm install
+npm run dev
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Run checks:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+npx tsc --noEmit
+npm run lint
+npm run build
+```
 
-## Deploy on Vercel
+## Netlify Deployment
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Connect this repository to Netlify (`netlify.toml` is preconfigured with `@netlify/plugin-nextjs`).
+2. Add all environment variables from `.env.example` in **Site configuration → Environment variables**.
+3. Set `NEXT_PUBLIC_SITE_URL` to your production `https://...` URL.
+4. Deploy.
