@@ -33,10 +33,11 @@ NEXT_PUBLIC_COD_ENABLED=true
 ## 2. Supabase Project Configuration & Migrations
 
 1. Create a new project in the [Supabase Dashboard](https://supabase.com/dashboard).
-2. Open **SQL Editor** in your Supabase project and execute the three migrations in exact numeric order:
-   1. `supabase/migrations/0001_initial_schema.sql` — Tables (`profiles`, `user_roles`, `categories`, `artisan_profiles`, `products`, `addresses`, `orders`, `order_items`, `product_reviews`, `wishlists`, `cart_items`, `notifications`, `contact_messages`), constraints, indexes, and triggers (`handle_new_user`, `recalculate_product_rating`, `ensure_single_default_address`, `set_updated_at`).
-   2. `supabase/migrations/0002_rls_and_functions.sql` — Row Level Security policies on all tables, column-protection triggers, and RPC functions (`create_order_atomic`, `admin_review_artisan`, `update_order_item_fulfillment`).
+2. Open **SQL Editor** in your Supabase project and execute the four migrations in exact numeric order:
+   1. `supabase/migrations/0001_initial_schema.sql` — Tables (`profiles`, `user_roles`, `categories`, `artisan_profiles`, `products`, `addresses`, `orders`, `order_items`, `product_reviews`, `wishlists`, `cart_items`, `notifications`, `contact_messages`), constraints, indexes, and triggers (`set_updated_at`, `ensure_single_default_address`).
+   2. `supabase/migrations/0002_rls_and_functions.sql` — Row Level Security policies on all tables, private helper schema, and atomic RPC functions (`create_order_atomic`, `admin_review_artisan`, `update_order_item_fulfillment`).
    3. `supabase/migrations/0003_storage_and_seed.sql` — Storage buckets (`product-images`, `artisan-media`, `avatars`), storage object RLS policies, and initial seed for the 6 core categories.
+   4. `supabase/migrations/0004_security_definer_hardening.sql` — Moves trigger `SECURITY DEFINER` functions into the non-exposed `private` schema and revokes `anon`/`PUBLIC` execute permissions on RPCs.
 3. Verify in **Database → Tables** that Row Level Security is enabled on all 13 `public` tables, and verify in **Settings → API / Data API** that the `public` schema is exposed.
 4. Verify in **Storage → Buckets** that `product-images`, `artisan-media`, and `avatars` exist and are marked public for read access (with authenticated per-user folder upload policies).
 
