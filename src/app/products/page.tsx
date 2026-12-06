@@ -6,7 +6,7 @@ import {
 } from "@/lib/queries/storefront";
 import { ProductsCatalogClient } from "@/components/storefront/ProductsCatalogClient";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 15;
 
 export const metadata: Metadata = {
   title: "Handicraft Catalogue",

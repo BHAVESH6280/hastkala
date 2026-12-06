@@ -1,4 +1,6 @@
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { cache } from "react";
+import { unstable_cache } from "next/cache";
+import { createPublicSupabaseClient } from "@/lib/supabase/public";
 import type {
   ArtisanProfile,
   Category,
@@ -21,24 +23,34 @@ export interface ProductFilterParams {
   pageSize?: number;
 }
 
-export async function getActiveCategories(): Promise<Category[]> {
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) return [];
+const STOREFRONT_REVALIDATE_SECONDS = 15;
 
-  const { data, error } = await supabase
-    .from("categories")
-    .select("*")
-    .eq("is_active", true)
-    .order("sort_order", { ascending: true });
+const fetchActiveCategoriesCached = unstable_cache(
+  async (): Promise<Category[]> => {
+    const supabase = createPublicSupabaseClient();
+    if (!supabase) return [];
 
-  if (error || !data) return [];
-  return data as Category[];
-}
+    const { data, error } = await supabase
+      .from("categories")
+      .select("*")
+      .eq("is_active", true)
+      .order("sort_order", { ascending: true });
 
-export async function getPublishedProducts(
+    if (error || !data) return [];
+    return data as Category[];
+  },
+  ["storefront-active-categories"],
+  { revalidate: STOREFRONT_REVALIDATE_SECONDS, tags: ["storefront"] }
+);
+
+export const getActiveCategories = cache(async (): Promise<Category[]> => {
+  return fetchActiveCategoriesCached();
+});
+
+async function queryPublishedProducts(
   filters: ProductFilterParams = {}
 ): Promise<{ products: Product[]; total: number }> {
-  const supabase = await createServerSupabaseClient();
+  const supabase = createPublicSupabaseClient();
   if (!supabase) return { products: [], total: 0 };
 
   const page = Math.max(1, filters.page ?? 1);
@@ -48,14 +60,10 @@ export async function getPublishedProducts(
 
   let categoryId: string | null = null;
   if (filters.category) {
-    const { data: cat } = await supabase
-      .from("categories")
-      .select("id")
-      .eq("slug", filters.category)
-      .eq("is_active", true)
-      .maybeSingle();
-    if (!cat) return { products: [], total: 0 };
-    categoryId = cat.id;
+    const categories = await getActiveCategories();
+    const matched = categories.find((c) => c.slug === filters.category);
+    if (!matched) return { products: [], total: 0 };
+    categoryId = matched.id;
   }
 
   let query = supabase
@@ -142,95 +150,199 @@ export async function getPublishedProducts(
   };
 }
 
-export async function getProductBySlug(slug: string): Promise<Product | null> {
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) return null;
+const fetchPublishedProductsCached = unstable_cache(
+  async (serializedFilters: string) => {
+    const parsed = JSON.parse(serializedFilters) as ProductFilterParams;
+    return queryPublishedProducts(parsed);
+  },
+  ["storefront-published-products"],
+  { revalidate: STOREFRONT_REVALIDATE_SECONDS, tags: ["storefront"] }
+);
 
-  const { data, error } = await supabase
-    .from("products")
-    .select(
+export const getPublishedProducts = cache(
+  async (
+    filters: ProductFilterParams = {}
+  ): Promise<{ products: Product[]; total: number }> => {
+    const normalized: ProductFilterParams = {
+      q: filters.q || undefined,
+      category: filters.category || undefined,
+      minPrice: filters.minPrice,
+      maxPrice: filters.maxPrice,
+      minRating: filters.minRating,
+      inStockOnly: Boolean(filters.inStockOnly) || undefined,
+      dealsOnly: Boolean(filters.dealsOnly) || undefined,
+      sort: filters.sort || "newest",
+      artisanId: filters.artisanId || undefined,
+      featuredOnly: Boolean(filters.featuredOnly) || undefined,
+      page: filters.page ?? 1,
+      pageSize: filters.pageSize ?? 12,
+    };
+    return fetchPublishedProductsCached(JSON.stringify(normalized));
+  }
+);
+
+const fetchProductBySlugCached = unstable_cache(
+  async (slug: string): Promise<Product | null> => {
+    const supabase = createPublicSupabaseClient();
+    if (!supabase) return null;
+
+    const { data, error } = await supabase
+      .from("products")
+      .select(
+        `
+        *,
+        category:categories (id, name, name_hi, slug),
+        artisan:artisan_profiles!inner (
+          id, studio_name, slug, craft_specialization,
+          location_city, location_state, verified_badge, avatar_url, application_status
+        )
       `
-      *,
-      category:categories (id, name, name_hi, slug),
-      artisan:artisan_profiles!inner (
-        id, studio_name, slug, craft_specialization,
-        location_city, location_state, verified_badge, avatar_url, application_status
       )
-    `
-    )
-    .eq("slug", slug)
-    .eq("is_active", true)
-    .eq("moderation_status", "approved")
-    .eq("artisan.application_status", "approved")
-    .maybeSingle();
+      .eq("slug", slug)
+      .eq("is_active", true)
+      .eq("moderation_status", "approved")
+      .eq("artisan.application_status", "approved")
+      .maybeSingle();
 
-  if (error || !data) return null;
-  return data as unknown as Product;
-}
+    if (error || !data) return null;
+    return data as unknown as Product;
+  },
+  ["storefront-product-by-slug"],
+  { revalidate: STOREFRONT_REVALIDATE_SECONDS, tags: ["storefront"] }
+);
 
-export async function getProductReviews(
-  productId: string
-): Promise<ProductReview[]> {
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) return [];
-
-  const { data, error } = await supabase
-    .from("product_reviews")
-    .select("*")
-    .eq("product_id", productId)
-    .eq("status", "published")
-    .order("created_at", { ascending: false });
-
-  if (error || !data) return [];
-  return data as unknown as ProductReview[];
-}
-
-export async function getApprovedArtisans(filters?: {
-  q?: string;
-  state?: string;
-  craft?: string;
-}): Promise<ArtisanProfile[]> {
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) return [];
-
-  let query = supabase
-    .from("artisan_profiles")
-    .select("*")
-    .eq("application_status", "approved")
-    .order("verified_badge", { ascending: false })
-    .order("created_at", { ascending: false });
-
-  if (filters?.state) {
-    query = query.ilike("location_state", `%${filters.state}%`);
+export const getProductBySlug = cache(
+  async (slug: string): Promise<Product | null> => {
+    return fetchProductBySlugCached(slug);
   }
-  if (filters?.craft) {
-    query = query.ilike("craft_specialization", `%${filters.craft}%`);
+);
+
+const fetchProductReviewsCached = unstable_cache(
+  async (productId: string): Promise<ProductReview[]> => {
+    const supabase = createPublicSupabaseClient();
+    if (!supabase) return [];
+
+    const { data, error } = await supabase
+      .from("product_reviews")
+      .select("*")
+      .eq("product_id", productId)
+      .eq("status", "published")
+      .order("created_at", { ascending: false });
+
+    if (error || !data) return [];
+    return data as unknown as ProductReview[];
+  },
+  ["storefront-product-reviews"],
+  { revalidate: STOREFRONT_REVALIDATE_SECONDS, tags: ["storefront"] }
+);
+
+export const getProductReviews = cache(
+  async (productId: string): Promise<ProductReview[]> => {
+    return fetchProductReviewsCached(productId);
   }
-  if (filters?.q) {
-    const safeQ = filters.q.trim().replace(/[,%()]/g, " ");
-    query = query.or(
-      `studio_name.ilike.%${safeQ}%,craft_specialization.ilike.%${safeQ}%,location_city.ilike.%${safeQ}%,location_state.ilike.%${safeQ}%`
-    );
+);
+
+const fetchApprovedArtisansCached = unstable_cache(
+  async (serializedFilters: string): Promise<ArtisanProfile[]> => {
+    const filters = JSON.parse(serializedFilters) as {
+      q?: string;
+      state?: string;
+      craft?: string;
+    };
+    const supabase = createPublicSupabaseClient();
+    if (!supabase) return [];
+
+    let query = supabase
+      .from("artisan_profiles")
+      .select("*")
+      .eq("application_status", "approved")
+      .order("verified_badge", { ascending: false })
+      .order("created_at", { ascending: false });
+
+    if (filters?.state) {
+      query = query.ilike("location_state", `%${filters.state}%`);
+    }
+    if (filters?.craft) {
+      query = query.ilike("craft_specialization", `%${filters.craft}%`);
+    }
+    if (filters?.q) {
+      const safeQ = filters.q.trim().replace(/[,%()]/g, " ");
+      query = query.or(
+        `studio_name.ilike.%${safeQ}%,craft_specialization.ilike.%${safeQ}%,location_city.ilike.%${safeQ}%,location_state.ilike.%${safeQ}%`
+      );
+    }
+
+    const { data, error } = await query;
+    if (error || !data) return [];
+    return data as ArtisanProfile[];
+  },
+  ["storefront-approved-artisans"],
+  { revalidate: STOREFRONT_REVALIDATE_SECONDS, tags: ["storefront"] }
+);
+
+export const getApprovedArtisans = cache(
+  async (filters?: {
+    q?: string;
+    state?: string;
+    craft?: string;
+  }): Promise<ArtisanProfile[]> => {
+    const normalized = {
+      q: filters?.q || undefined,
+      state: filters?.state || undefined,
+      craft: filters?.craft || undefined,
+    };
+    return fetchApprovedArtisansCached(JSON.stringify(normalized));
   }
+);
 
-  const { data, error } = await query;
-  if (error || !data) return [];
-  return data as ArtisanProfile[];
-}
+const fetchArtisanBySlugCached = unstable_cache(
+  async (slug: string): Promise<ArtisanProfile | null> => {
+    const supabase = createPublicSupabaseClient();
+    if (!supabase) return null;
 
-export async function getArtisanBySlug(
-  slug: string
-): Promise<ArtisanProfile | null> {
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) return null;
+    const { data, error } = await supabase
+      .from("artisan_profiles")
+      .select("*")
+      .eq("slug", slug)
+      .eq("application_status", "approved")
+      .maybeSingle();
 
-  const { data, error } = await supabase
-    .from("artisan_profiles")
-    .select("*")
-    .eq("slug", slug)
-    .eq("application_status", "approved")
-    .maybeSingle();
+    if (error || !data) return null;
+    return data as ArtisanProfile;
+  },
+  ["storefront-artisan-by-slug"],
+  { revalidate: STOREFRONT_REVALIDATE_SECONDS, tags: ["storefront"] }
+);
 
-  if (error || !data) return null;
-  return data as ArtisanProfile;
-}
+export const getArtisanBySlug = cache(
+  async (slug: string): Promise<ArtisanProfile | null> => {
+    return fetchArtisanBySlugCached(slug);
+  }
+);
+
+export const getHomeStorefrontData = unstable_cache(
+  async () => {
+    const [categories, featuredRes, latestRes, dealsRes, ratingRes, artisans] =
+      await Promise.all([
+        fetchActiveCategoriesCached(),
+        queryPublishedProducts({ featuredOnly: true, pageSize: 8 }),
+        queryPublishedProducts({ pageSize: 8 }),
+        queryPublishedProducts({ dealsOnly: true, pageSize: 4 }),
+        queryPublishedProducts({ sort: "rating", pageSize: 4 }),
+        fetchApprovedArtisansCached("{}"),
+      ]);
+
+    const featuredProducts =
+      featuredRes.products.length > 0 ? featuredRes.products : latestRes.products;
+
+    return {
+      categories,
+      featuredProducts,
+      dealProducts: dealsRes.products,
+      topRatedProducts: ratingRes.products,
+      artisans,
+    };
+  },
+  ["storefront-home-bundle"],
+  { revalidate: STOREFRONT_REVALIDATE_SECONDS, tags: ["storefront"] }
+);

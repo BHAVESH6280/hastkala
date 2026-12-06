@@ -7,7 +7,7 @@ import { getArtisanBySlug, getPublishedProducts } from "@/lib/queries/storefront
 import { ProductCard } from "@/components/storefront/ProductCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 30;
 
 export async function generateMetadata({
   params,

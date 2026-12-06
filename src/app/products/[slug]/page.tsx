@@ -5,7 +5,7 @@ import { getProductBySlug, getProductReviews } from "@/lib/queries/storefront";
 import { ProductDetailClient } from "@/components/storefront/ProductDetailClient";
 import { getSiteUrl } from "@/lib/supabase/env";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 30;
 
 export async function generateMetadata({
   params,

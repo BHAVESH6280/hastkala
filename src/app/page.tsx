@@ -1,10 +1,6 @@
 import React from "react";
 import { redirect } from "next/navigation";
-import {
-  getActiveCategories,
-  getApprovedArtisans,
-  getPublishedProducts,
-} from "@/lib/queries/storefront";
+import { getHomeStorefrontData } from "@/lib/queries/storefront";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { HomeClient } from "@/components/storefront/HomeClient";
 
@@ -33,26 +29,15 @@ export default async function HomePage({
   }
 
   const supabaseReady = isSupabaseConfigured();
-
-  const [categories, featuredRes, latestRes, dealsRes, ratingRes, artisans] =
-    await Promise.all([
-      getActiveCategories(),
-      getPublishedProducts({ featuredOnly: true, pageSize: 8 }),
-      getPublishedProducts({ pageSize: 8 }),
-      getPublishedProducts({ dealsOnly: true, pageSize: 4 }),
-      getPublishedProducts({ sort: "rating", pageSize: 4 }),
-      getApprovedArtisans(),
-    ]);
-
-  const featuredProducts =
-    featuredRes.products.length > 0 ? featuredRes.products : latestRes.products;
+  const { categories, featuredProducts, dealProducts, topRatedProducts, artisans } =
+    await getHomeStorefrontData();
 
   return (
     <HomeClient
       categories={categories}
       featuredProducts={featuredProducts}
-      dealProducts={dealsRes.products}
-      topRatedProducts={ratingRes.products}
+      dealProducts={dealProducts}
+      topRatedProducts={topRatedProducts}
       artisans={artisans}
       supabaseReady={supabaseReady}
     />

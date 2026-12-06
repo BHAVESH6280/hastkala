@@ -103,19 +103,17 @@ export function StorefrontProvider({
   const loadAuthenticatedState = useCallback(async (uid: string) => {
     const supabase = createClient();
 
-    // Merge any guest cart items into DB cart on sign-in
+    // Merge any guest cart items into DB cart on sign-in in a single upsert
     const guestCart = readGuestCart();
     if (guestCart.length > 0) {
-      for (const item of guestCart) {
-        await supabase.from("cart_items").upsert(
-          {
-            user_id: uid,
-            product_id: item.productId,
-            quantity: Math.min(Math.max(item.quantity, 1), item.stockQuantity || 50),
-          },
-          { onConflict: "user_id,product_id" }
-        );
-      }
+      await supabase.from("cart_items").upsert(
+        guestCart.map((item) => ({
+          user_id: uid,
+          product_id: item.productId,
+          quantity: Math.min(Math.max(item.quantity, 1), item.stockQuantity || 50),
+        })),
+        { onConflict: "user_id,product_id" }
+      );
       writeGuestCart([]);
     }
 
@@ -207,8 +205,9 @@ export function StorefrontProvider({
     try {
       const supabase = createClient();
       const {
-        data: { user },
-      } = await supabase.auth.getUser();
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user = session?.user ?? null;
 
       if (user) {
         setUserId(user.id);
@@ -250,8 +249,8 @@ export function StorefrontProvider({
     const supabase = createClient();
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event: string, session: { user: { id: string } | null } | null) => {
-      if (!active) return;
+    } = supabase.auth.onAuthStateChange((event: string, session: { user: { id: string } | null } | null) => {
+      if (!active || event === "INITIAL_SESSION") return;
       if (session?.user) {
         void refreshSessionData();
       } else {

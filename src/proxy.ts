@@ -12,13 +12,35 @@ const PROTECTED_PREFIXES = [
 ];
 
 export async function proxy(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+  const isProtected = PROTECTED_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+
+  // Fast path: public storefront routes never block on a Supabase Auth round-trip,
+  // and unauthenticated protected requests redirect immediately without network I/O.
+  const hasAuthCookie = request.cookies
+    .getAll()
+    .some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token"));
+
+  if (!isProtected) {
+    return NextResponse.next({ request });
+  }
+
+  if (!isSupabaseConfigured()) {
+    return NextResponse.next({ request });
+  }
+
+  if (!hasAuthCookie) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = "/auth";
+    redirectUrl.searchParams.set("redirectTo", pathname + request.nextUrl.search);
+    return NextResponse.redirect(redirectUrl);
+  }
+
   let response = NextResponse.next({
     request,
   });
-
-  if (!isSupabaseConfigured()) {
-    return response;
-  }
 
   const { url, anonKey } = getSupabaseEnv();
 
@@ -45,12 +67,7 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const pathname = request.nextUrl.pathname;
-  const isProtected = PROTECTED_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-  );
-
-  if (isProtected && !user) {
+  if (!user) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/auth";
     redirectUrl.searchParams.set("redirectTo", pathname + request.nextUrl.search);
