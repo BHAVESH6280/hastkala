@@ -20,7 +20,7 @@ import {
   Star,
 } from "lucide-react";
 import type { Product, ProductReview } from "@/types/database";
-import { formatINR } from "@/lib/i18n/dictionaries";
+import { formatINR, getLocalizedProductContent } from "@/lib/i18n/dictionaries";
 import { useLocale } from "@/lib/i18n/context";
 import { useStorefront } from "@/components/providers/StorefrontProvider";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -61,8 +61,8 @@ export function ProductDetailClient({
 
   const isWishlisted = wishlistIds.includes(product.id);
   const outOfStock = product.stock_quantity <= 0;
-  const title =
-    locale === "hi" && product.title_hi ? product.title_hi : product.title;
+  const localized = getLocalizedProductContent(product, locale);
+  const title = localized.title;
 
   const price = Number(product.price_inr);
   const compareAt = product.compare_at_price_inr
@@ -245,6 +245,12 @@ export function ProductDetailClient({
             <h1 className="mt-1 font-serif text-3xl font-bold text-earthy leading-tight">
               {title}
             </h1>
+            {localized.isAiTranslated && (
+              <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-ochre/50 bg-amber-50 px-2.5 py-0.5 text-[10px] font-medium text-earthy">
+                <Sparkles className="h-3 w-3 text-terracotta" />
+                AI-translated product details
+              </span>
+            )}
             <div className="mt-2.5 flex flex-wrap items-center gap-3">
               <a href="#reviews" className="inline-flex items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded bg-sage px-2 py-0.5 text-xs font-bold text-white">
@@ -314,7 +320,7 @@ export function ProductDetailClient({
           </div>
 
           <p className="text-sm text-espresso/90 leading-relaxed">
-            {product.description}
+            {localized.description}
           </p>
 
           {/* Specifications */}
@@ -323,10 +329,10 @@ export function ProductDetailClient({
               About This Craft
             </h2>
             <dl className="grid grid-cols-1 gap-2.5 text-xs">
-              {product.materials && (
+              {localized.materials && (
                 <div className="flex justify-between gap-4 border-b border-border-warm/60 pb-2">
                   <dt className="font-semibold text-earthy">Materials</dt>
-                  <dd className="text-clay text-right">{product.materials}</dd>
+                  <dd className="text-clay text-right">{localized.materials}</dd>
                 </div>
               )}
               {product.dimensions && (
@@ -343,25 +349,25 @@ export function ProductDetailClient({
                   </dd>
                 </div>
               )}
-              {product.care_instructions && (
+              {localized.careInstructions && (
                 <div>
                   <dt className="font-semibold text-earthy mb-0.5">
                     Care Instructions
                   </dt>
-                  <dd className="text-clay">{product.care_instructions}</dd>
+                  <dd className="text-clay">{localized.careInstructions}</dd>
                 </div>
               )}
             </dl>
           </div>
 
-          {product.craft_story && (
+          {localized.craftStory && (
             <div className="rounded-2xl border border-border-warm bg-terracotta-soft/35 p-4 space-y-1.5">
               <h2 className="flex items-center gap-1.5 font-serif text-lg font-bold text-earthy">
                 <Sparkles className="h-4 w-4 text-terracotta" />
                 The Craft Story
               </h2>
               <p className="text-xs text-espresso/85 leading-relaxed">
-                {product.craft_story}
+                {localized.craftStory}
               </p>
             </div>
           )}
@@ -384,10 +390,10 @@ export function ProductDetailClient({
                 }`}
               >
                 {outOfStock
-                  ? "Out of Stock"
+                  ? t.catalog.outOfStock
                   : product.stock_quantity <= product.low_stock_threshold
-                  ? `Only ${product.stock_quantity} left`
-                  : "In Stock"}
+                  ? `${t.catalog.lowStock} (${product.stock_quantity})`
+                  : t.catalog.inStock}
               </span>
             </div>
 
@@ -441,7 +447,7 @@ export function ProductDetailClient({
                 className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-ochre px-5 py-3 text-xs font-bold text-espresso hover:brightness-95 transition disabled:opacity-40"
               >
                 <ShoppingCart className="h-4 w-4" />
-                {outOfStock ? "Out of Stock" : "Add to Cart"}
+                {outOfStock ? t.catalog.outOfStock : t.catalog.addToCart}
               </button>
 
               <button
@@ -466,7 +472,7 @@ export function ProductDetailClient({
                 <Heart
                   className={`h-3.5 w-3.5 ${isWishlisted ? "fill-current" : ""}`}
                 />
-                {isWishlisted ? "Saved in Wishlist" : "Add to Wishlist"}
+                {isWishlisted ? t.catalog.removeFromWishlist : t.catalog.saveToWishlist}
               </button>
             </div>
 

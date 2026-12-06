@@ -13,7 +13,7 @@ import {
   Truck,
 } from "lucide-react";
 import type { Product } from "@/types/database";
-import { formatINR } from "@/lib/i18n/dictionaries";
+import { formatINR, getLocalizedProductContent } from "@/lib/i18n/dictionaries";
 import { useLocale } from "@/lib/i18n/context";
 import { useStorefront } from "@/components/providers/StorefrontProvider";
 
@@ -27,8 +27,8 @@ export function ProductCard({ product }: { product: Product }) {
     product.images?.[0] ||
     "/images/hero-crafts.jpg";
   const isWishlisted = wishlistIds.includes(product.id);
-  const title =
-    locale === "hi" && product.title_hi ? product.title_hi : product.title;
+  const localized = getLocalizedProductContent(product, locale);
+  const title = localized.title;
   const categoryName =
     locale === "hi" && product.category?.name_hi
       ? product.category.name_hi

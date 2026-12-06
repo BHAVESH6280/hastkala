@@ -75,7 +75,8 @@ async function queryPublishedProducts(
       artisan:artisan_profiles!inner (
         id, studio_name, slug, craft_specialization,
         location_city, location_state, verified_badge, avatar_url, application_status
-      )
+      ),
+      translations:product_translations (*)
     `,
       { count: "exact" }
     )
@@ -195,7 +196,8 @@ const fetchProductBySlugCached = unstable_cache(
         artisan:artisan_profiles!inner (
           id, studio_name, slug, craft_specialization,
           location_city, location_state, verified_badge, avatar_url, application_status
-        )
+        ),
+        translations:product_translations (*)
       `
       )
       .eq("slug", slug)

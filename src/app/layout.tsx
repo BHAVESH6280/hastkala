@@ -10,6 +10,7 @@ import { ToastProvider } from "@/components/ui/ToastProvider";
 import { StorefrontProvider } from "@/components/providers/StorefrontProvider";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
+import { HastkalaAssistant } from "@/components/ai/HastkalaAssistant";
 import { getSiteUrl } from "@/lib/supabase/env";
 
 const cormorant = Cormorant_Garamond({
@@ -71,6 +72,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <Navbar />
               <main className="flex-1">{children}</main>
               <Footer />
+              <HastkalaAssistant />
             </StorefrontProvider>
           </ToastProvider>
         </LocaleProvider>

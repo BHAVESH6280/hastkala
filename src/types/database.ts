@@ -1,4 +1,23 @@
-export type Locale = "en" | "hi";
+export type Locale = string;
+
+export interface ProductTranslation {
+  id: string;
+  product_id: string;
+  locale: string;
+  source_locale: string;
+  title: string;
+  short_description: string;
+  description: string;
+  craft_story: string;
+  materials: string | null;
+  care_instructions: string | null;
+  is_ai_generated: boolean;
+  ai_provider: string | null;
+  is_edited_by_seller: boolean;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
 
 export type AppRole = "customer" | "artisan" | "admin";
 
@@ -129,6 +148,7 @@ export interface Product {
     | "avatar_url"
     | "application_status"
   > | null;
+  translations?: ProductTranslation[] | null;
 }
 
 export interface ProductReview {

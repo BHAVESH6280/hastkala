@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -10,6 +10,13 @@ import { createClient } from "@/lib/supabase/client";
 import { uploadImageToBucket } from "@/lib/storage/upload";
 import { slugify } from "@/lib/slug";
 import { useToast } from "@/components/ui/ToastProvider";
+import type { ProductDraftPayload } from "@/lib/ai/tools";
+import { DRAFT_STORAGE_KEY } from "@/components/ai/HastkalaAssistant";
+import {
+  SellerVoiceDraftPanel,
+  SellerTranslationsPanel,
+  type QueuedTranslationEntry,
+} from "./SellerAiTools";
 
 export function ProductFormClient({
   userId,
@@ -73,6 +80,56 @@ export function ProductFormClient({
   );
   const [uploadingImages, setUploadingImages] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [queuedTranslations, setQueuedTranslations] = useState<
+    QueuedTranslationEntry[]
+  >([]);
+
+  const applyAiDraft = useCallback(
+    (draft: ProductDraftPayload) => {
+      if (draft.title) setTitle(draft.title);
+      if (draft.title_hi) setTitleHi(draft.title_hi);
+      if (draft.category_id && categories.some((c) => c.id === draft.category_id)) {
+        setCategoryId(draft.category_id);
+      }
+      if (draft.short_description) setShortDescription(draft.short_description);
+      if (draft.description) setDescription(draft.description);
+      if (draft.craft_story) setCraftStory(draft.craft_story);
+      if (draft.materials) setMaterials(draft.materials);
+      if (draft.origin_region) setOriginRegion(draft.origin_region);
+      if (draft.dimensions) setDimensions(draft.dimensions);
+      if (draft.care_instructions) setCareInstructions(draft.care_instructions);
+      if (draft.price_inr) setPriceInr(String(draft.price_inr));
+      if (draft.stock_quantity) setStockQuantity(String(draft.stock_quantity));
+    },
+    [categories]
+  );
+
+  useEffect(() => {
+    if (existingProduct) return;
+    let active = true;
+    const loadDraft = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      try {
+        const raw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
+        if (raw) {
+          const draft = JSON.parse(raw) as ProductDraftPayload;
+          applyAiDraft(draft);
+          window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+          showToast(
+            "AI draft loaded for your review. Please verify all fields before publishing.",
+            "info"
+          );
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+    };
+    void loadDraft();
+    return () => {
+      active = false;
+    };
+  }, [applyAiDraft, existingProduct, showToast]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -170,8 +227,36 @@ export function ProductFormClient({
         showToast("Product updated successfully.", "success");
       } else {
         payload.slug = slugify(title, true);
-        const { error } = await supabase.from("products").insert(payload);
+        const { data: inserted, error } = await supabase
+          .from("products")
+          .insert(payload)
+          .select("id")
+          .single();
         if (error) throw error;
+
+        if (inserted?.id && queuedTranslations.length > 0) {
+          for (const tr of queuedTranslations) {
+            await supabase.from("product_translations").upsert(
+              {
+                product_id: inserted.id,
+                locale: tr.locale,
+                source_locale: tr.sourceLocale,
+                title: tr.title,
+                short_description: tr.short_description,
+                description: tr.description,
+                craft_story: tr.craft_story,
+                materials: tr.materials || null,
+                care_instructions: tr.care_instructions || null,
+                is_ai_generated: tr.isAiGenerated,
+                ai_provider: tr.aiProvider,
+                is_edited_by_seller: tr.isEditedBySeller,
+                updated_by: userId,
+              },
+              { onConflict: "product_id,locale" }
+            );
+          }
+        }
+
         showToast(
           "Product created and submitted for admin moderation!",
           "success"
@@ -213,6 +298,8 @@ export function ProductFormClient({
           Active Listing
         </label>
       </div>
+
+      <SellerVoiceDraftPanel onApplyDraft={applyAiDraft} />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -488,6 +575,19 @@ export function ProductFormClient({
           </div>
         )}
       </div>
+
+      <SellerTranslationsPanel
+        productId={existingProduct?.id}
+        sourceFields={{
+          title,
+          short_description: shortDescription,
+          description,
+          craft_story: craftStory,
+          materials,
+          care_instructions: careInstructions,
+        }}
+        onQueueTranslationsChange={setQueuedTranslations}
+      />
 
       <div className="pt-2">
         <button

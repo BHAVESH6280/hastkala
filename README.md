@@ -138,3 +138,54 @@ npm run build
 - **Empty categories or "table does not exist"**: Confirm all three migration files (`0001`, `0002`, `0003`) ran in order in the Supabase SQL Editor and that `public` is enabled under **Data API** settings.
 - **Image uploads fail in Seller Studio or Account**: Verify buckets `product-images`, `artisan-media`, and `avatars` exist (created by `0003_storage_and_seed.sql`), files are under 5 MB (2 MB for avatars), and MIME type is JPG, PNG, WebP, or AVIF.
 - **Admin pages redirect to `/account?error=admin_required`**: Confirm the user's UUID has an `'admin'` row in `public.user_roles`.
+
+---
+
+## 9. HASTKALA AI, All 22 Indian Languages & Voice Integration
+
+### Database Migration
+Run `supabase/migrations/0006_multilingual_and_ai.sql` (already applied on the live Supabase project) to:
+- Expand `public.profiles.preferred_locale` for all 22 Eighth Schedule languages and BCP-47 dialect tags.
+- Create `public.product_translations` (seller-editable & AI-generated localized product titles, descriptions, craft stories, materials, and care instructions, protected by RLS).
+- Create `public.ai_conversations` (per-user private assistant history, protected by RLS).
+
+### Server-Side AI Environment Variables
+All AI keys are server-only (`src/lib/ai/config.ts`) and never exposed to client bundles:
+
+| Variable | Provider | Role | Tier / Limits |
+|---|---|---|---|
+| `GEMINI_API_KEY` | Google AI Studio (`@google/genai`) | Chat orchestration & tool calling (`gemini-4-hydrogen`), product translation (`gemini-3.5-flash-lite`), speech-to-text (`gemini-3.5-transcribe`), TTS (`gemini-3.8-flash-lite-tts`) | Free tier available with RPM/RPD rate limits; paid tier recommended for production traffic |
+| `SARVAM_API_KEY` | Sarvam AI *(optional)* | Native Indian-language STT (`saaras:v3`) & TTS (`bulbul:v3`) for 11 Indian languages | Starter credits / paid per-minute API |
+| `AI_GATEWAY_API_KEY` | Vercel AI Gateway *(optional)* | Fallback text/tool orchestration when `GEMINI_API_KEY` is omitted (`VERCEL_OIDC_TOKEN` also supported on Vercel) | Usage-based |
+
+> If no server AI key is configured, HASTKALA never fabricates mock AI responses—`/api/ai/*` returns HTTP `503` (`AI_PROVIDER_NOT_CONFIGURED`) with setup guidance, while all 22-language UI navigation, RTL Urdu layout, browser Web Speech fallback (where browser-supported), and manual seller translations continue working.
+
+### Honest Indian Language Coverage Matrix
+
+| Language | Code | Script | UI Localization | AI Translation | Voice Input (STT) | Voice Output (TTS) | Dialect Notes |
+|---|---|---|---|---|---|---|---|
+| English | `en` | Latin | Full | Supported* | Gemini + Sarvam + Browser | Gemini + Sarvam + Browser | Indian English accents supported |
+| Hindi | `hi` | Devanagari | Full | Supported* | Gemini + Sarvam + Browser | Gemini + Sarvam + Browser | Understands common Bhojpuri/Awadhi/Rajasthani/Haryanvi terms; outputs standard Hindi |
+| Assamese | `as` | Bengali-Assamese | Full | Supported* | Partial (Gemini) | Experimental (Gemini) | Text/translation reliable; voice best-effort |
+| Bengali | `bn` | Bengali | Full | Supported* | Gemini + Sarvam | Gemini + Sarvam | Standard Indian Bengali supported |
+| Bodo | `brx` | Devanagari | Core + EN fallback | Supported* | Experimental (Gemini) | Unavailable (text fallback) | Low-resource language; use text input if speech fails |
+| Dogri | `doi` | Devanagari | Core + EN fallback | Supported* | Experimental (Gemini) | Unavailable (text fallback) | Low-resource language; text fallback recommended |
+| Gujarati | `gu` | Gujarati | Full | Supported* | Gemini + Sarvam | Gemini + Sarvam | Understands Kutchi/Kathiyawadi craft terms |
+| Kannada | `kn` | Kannada | Full | Supported* | Gemini + Sarvam | Gemini + Sarvam | Standard Kannada voice & text |
+| Kashmiri | `ks` | Perso-Arabic / Devanagari (RTL) | Core + EN fallback | Supported* | Experimental (Gemini) | Unavailable (text fallback) | Low-resource language |
+| Konkani | `kok` | Devanagari | Core + EN fallback | Supported* | Partial (Gemini) | Experimental (Gemini) | Devanagari Konkani best-effort voice |
+| Maithili | `mai` | Devanagari | Core + EN fallback | Supported* | Partial (Gemini) | Experimental (Gemini) | Mithila/Madhubani craft terms supported in chat |
+| Malayalam | `ml` | Malayalam | Full | Supported* | Gemini + Sarvam | Gemini + Sarvam | Standard Malayalam voice & text |
+| Manipuri | `mni` | Bengali / Meitei Mayek | Core + EN fallback | Supported* | Experimental (Gemini) | Unavailable (text fallback) | Low-resource language |
+| Marathi | `mr` | Devanagari | Full | Supported* | Gemini + Sarvam | Gemini + Sarvam | Standard Marathi voice & text |
+| Nepali | `ne` | Devanagari | Core + EN fallback | Supported* | Partial (Gemini) | Partial (Gemini) | Text/translation strong; STT/TTS best-effort |
+| Odia | `or` | Odia | Full | Supported* | Sarvam full / Gemini partial | Sarvam full / Gemini partial | Best voice quality with `SARVAM_API_KEY` |
+| Punjabi | `pa` | Gurmukhi | Full | Supported* | Gemini + Sarvam | Gemini + Sarvam | Gurmukhi Punjabi voice & text |
+| Sanskrit | `sa` | Devanagari | Core + EN fallback | Supported* | Partial (Gemini) | Experimental (Gemini) | Classical Sanskrit text & translation |
+| Santali | `sat` | Ol Chiki | Core + EN fallback | Supported* | Experimental (Gemini) | Unavailable (text fallback) | Low-resource language; Ol Chiki UI supported |
+| Sindhi | `sd` | Perso-Arabic / Devanagari (RTL) | Core + EN fallback | Supported* | Experimental (Gemini) | Unavailable (text fallback) | RTL UI supported |
+| Tamil | `ta` | Tamil | Full | Supported* | Gemini + Sarvam | Gemini + Sarvam | Colloquial & standard Tamil supported |
+| Telugu | `te` | Telugu | Full | Supported* | Gemini + Sarvam | Gemini + Sarvam | Standard & regional Telangana/Andhra Telugu |
+| Urdu | `ur` | Perso-Arabic (RTL) | Full (RTL) | Supported* | Gemini | Gemini | Full RTL layout + Urdu script & Gemini voice |
+
+*\*AI Translation, AI Assistant Chat, and server Speech require `GEMINI_API_KEY` (and optionally `SARVAM_API_KEY`) configured in `.env.local` / Vercel.*

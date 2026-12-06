@@ -117,7 +117,7 @@ export function HomeClient({
                     href="/artisan/onboarding"
                     className="inline-flex items-center gap-2 rounded-full border border-cream/35 bg-espresso/40 backdrop-blur-sm px-5 py-2.5 text-xs sm:text-sm font-semibold text-cream hover:bg-cream/15 transition"
                   >
-                    Sell on HASTKALA
+                    {t.nav.becomeArtisan}
                   </Link>
                 </div>
               </div>

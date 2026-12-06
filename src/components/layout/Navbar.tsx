@@ -13,13 +13,13 @@ import {
   Bell,
   ShieldCheck,
   Store,
-  Globe,
   LogOut,
   MapPin,
   Package,
 } from "lucide-react";
 import { useLocale } from "@/lib/i18n/context";
 import { useStorefront } from "@/components/providers/StorefrontProvider";
+import { LanguageSelector } from "@/components/i18n/LanguageSelector";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 
@@ -39,7 +39,7 @@ const QUICK_CATEGORIES = [
 export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { locale, setLocale, t } = useLocale();
+  const { locale, t } = useLocale();
   const {
     userId,
     userName,
@@ -94,7 +94,7 @@ export function Navbar() {
               href="/artisan/onboarding"
               className="hidden sm:inline hover:text-ochre transition"
             >
-              Sell on HASTKALA
+              {t.nav.becomeArtisan}
             </Link>
             <Link
               href="/about"
@@ -108,15 +108,7 @@ export function Navbar() {
             >
               {t.nav.contact}
             </Link>
-            <button
-              type="button"
-              onClick={() => setLocale(locale === "en" ? "hi" : "en")}
-              className="inline-flex items-center gap-1 rounded-full border border-cream/25 px-2.5 py-0.5 text-[11px] font-medium hover:bg-cream/10 transition"
-              aria-label="Switch language between English and Hindi"
-            >
-              <Globe className="h-3 w-3" />
-              {locale === "en" ? "हिन्दी" : "English"}
-            </button>
+            <LanguageSelector variant="header" />
           </div>
         </div>
       </div>
@@ -275,7 +267,7 @@ export function Navbar() {
                   <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-border-warm bg-surface text-espresso shadow-xl p-3 z-50">
                     <div className="flex items-center justify-between pb-2 mb-2 border-b border-border-warm">
                       <span className="text-xs font-semibold uppercase tracking-wider text-earthy">
-                        Notifications
+                        {t.notifications.title}
                       </span>
                       {unreadCount > 0 && (
                         <button
@@ -283,13 +275,13 @@ export function Navbar() {
                           onClick={() => markAllNotificationsRead()}
                           className="text-xs text-terracotta hover:underline"
                         >
-                          Mark all read
+                          {t.notifications.markAllRead}
                         </button>
                       )}
                     </div>
                     {notifications.length === 0 ? (
                       <p className="text-xs text-clay py-6 text-center">
-                        No notifications yet.
+                        {t.notifications.empty}
                       </p>
                     ) : (
                       <div className="max-h-72 overflow-y-auto space-y-2">
@@ -394,6 +386,16 @@ export function Navbar() {
             const active =
               pathname === item.href ||
               (item.href === "/products" && pathname === "/products");
+            const displayLabel =
+              item.href === "/products"
+                ? t.nav.shop
+                : item.href === "/artisans"
+                ? t.nav.artisans
+                : item.href === "/products?sort=rating"
+                ? t.catalog.sortRating
+                : locale === "hi"
+                ? item.labelHi
+                : item.label;
             return (
               <Link
                 key={item.href}
@@ -404,7 +406,7 @@ export function Navbar() {
                     : "text-earthy/85 hover:bg-cream-dark hover:text-terracotta"
                 }`}
               >
-                {locale === "hi" ? item.labelHi : item.label}
+                {displayLabel}
               </Link>
             );
           })}
@@ -412,7 +414,7 @@ export function Navbar() {
             href="/categories"
             className="whitespace-nowrap rounded-full px-3 py-1 text-terracotta font-semibold hover:bg-terracotta-soft/50 transition ml-auto"
           >
-            All Categories →
+            {t.nav.categories} →
           </Link>
         </div>
       </nav>
