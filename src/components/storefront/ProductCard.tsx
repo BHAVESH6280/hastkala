@@ -67,7 +67,7 @@ export function ProductCard({ product }: { product: Product }) {
   return (
     <article className="group flex flex-col rounded-2xl border border-border-warm bg-surface overflow-hidden transition duration-200 hover:shadow-lg hover:border-terracotta/40">
       <div className="relative aspect-[4/4.3] bg-cream-dark overflow-hidden">
-        <Link href={`/products/${product.slug}`} className="block h-full w-full">
+        <Link href={`/products/${product.slug}`} className="relative block h-full w-full">
           <Image
             src={imageUrl}
             alt={title}

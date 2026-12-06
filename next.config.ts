@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   images: {
+    // Serve public Supabase Storage & local assets directly so NAT64/private-IP resolution
+    // does not trigger /_next/image 400 SSRF rejections in local or IPv6 environments.
+    unoptimized: true,
     remotePatterns: [
       {
         protocol: "https",
