@@ -34,6 +34,7 @@ const QUICK_CATEGORIES = [
   { label: "Top Rated", labelHi: "सर्वोच्च रेटेड", href: "/products?sort=rating" },
   { label: "Craft Deals", labelHi: "विशेष ऑफ़र", href: "/products?deals=true" },
   { label: "Artisans", labelHi: "कारीगर", href: "/artisans" },
+  { label: "About", labelHi: "हमारे बारे में", href: "/about" },
 ];
 
 export function Navbar() {
@@ -98,7 +99,11 @@ export function Navbar() {
             </Link>
             <Link
               href="/about"
-              className="hidden md:inline hover:text-ochre transition"
+              className={`hidden sm:inline transition ${
+                pathname === "/about"
+                  ? "text-ochre font-semibold"
+                  : "hover:text-ochre"
+              }`}
             >
               {t.nav.about}
             </Link>
@@ -391,6 +396,8 @@ export function Navbar() {
                 ? t.nav.shop
                 : item.href === "/artisans"
                 ? t.nav.artisans
+                : item.href === "/about"
+                ? t.nav.about
                 : item.href === "/products?sort=rating"
                 ? t.catalog.sortRating
                 : locale === "hi"
@@ -442,6 +449,20 @@ export function Navbar() {
             className="block rounded-lg px-3 py-2 text-earthy hover:bg-cream-dark"
           >
             {t.nav.artisans}
+          </Link>
+          <Link
+            href="/about"
+            onClick={() => setMobileOpen(false)}
+            className="block rounded-lg px-3 py-2 text-earthy hover:bg-cream-dark"
+          >
+            {t.nav.about}
+          </Link>
+          <Link
+            href="/contact"
+            onClick={() => setMobileOpen(false)}
+            className="block rounded-lg px-3 py-2 text-earthy hover:bg-cream-dark"
+          >
+            {t.nav.contact}
           </Link>
           <Link
             href="/artisan/onboarding"

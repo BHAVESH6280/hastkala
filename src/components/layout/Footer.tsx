@@ -87,6 +87,14 @@ export function Footer() {
                 </Link>
               </li>
               <li>
+                <Link
+                  href="/about#founder"
+                  className="hover:text-ochre transition"
+                >
+                  Founder — Bhavesh Yadav
+                </Link>
+              </li>
+              <li>
                 <Link href="/contact" className="hover:text-ochre transition">
                   {t.nav.contact}
                 </Link>

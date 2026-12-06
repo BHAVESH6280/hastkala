@@ -170,7 +170,7 @@ const en: Dictionary = {
     shop: "Catalogue",
     categories: "Categories",
     artisans: "Artisans",
-    about: "Our Story",
+    about: "About",
     contact: "Contact",
     wishlist: "Wishlist",
     cart: "Cart",

@@ -7,6 +7,9 @@
   --terracotta: #c2593f;
   --terracotta-dark: #9e3f28;
   --terracotta-soft: #f5e2dc;
+  --maroon: #6b1d26;
+  --maroon-dark: #4b1219;
+  --maroon-soft: #f6e7e9;
   --earthy-brown: #3b2314;
   --espresso: #24140b;
   --muted-clay: #7a5b47;
@@ -23,6 +26,9 @@
   --color-terracotta: var(--terracotta);
   --color-terracotta-dark: var(--terracotta-dark);
   --color-terracotta-soft: var(--terracotta-soft);
+  --color-maroon: var(--maroon);
+  --color-maroon-dark: var(--maroon-dark);
+  --color-maroon-soft: var(--maroon-soft);
   --color-earthy: var(--earthy-brown);
   --color-espresso: var(--espresso);
   --color-clay: var(--muted-clay);
