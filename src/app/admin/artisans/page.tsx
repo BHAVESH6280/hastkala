@@ -17,12 +17,21 @@ export default async function AdminArtisansPage() {
   const supabase = await createServerSupabaseClient();
 
   let artisans: ArtisanProfile[] = [];
+  let loadError: string | null = null;
+
   if (supabase) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("artisan_profiles")
-      .select(`*, profile:profiles (full_name, email, avatar_url)`)
+      .select(
+        `*, profile:profiles!artisan_profiles_user_id_fkey (full_name, email, avatar_url)`
+      )
       .order("created_at", { ascending: false });
-    artisans = (data as unknown as ArtisanProfile[]) ?? [];
+
+    if (error) {
+      loadError = error.message;
+    } else {
+      artisans = (data as unknown as ArtisanProfile[]) ?? [];
+    }
   }
 
   return (
@@ -32,6 +41,14 @@ export default async function AdminArtisansPage() {
         <h1 className="font-serif text-3xl font-bold text-earthy mb-6">
           Artisan Onboarding &amp; Verification
         </h1>
+        {loadError && (
+          <div
+            role="alert"
+            className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900"
+          >
+            Could not load artisan applications: {loadError}
+          </div>
+        )}
         <AdminArtisansClient initialArtisans={artisans} />
       </div>
     </div>
