@@ -291,3 +291,20 @@ export interface CartItemLocal {
   stockQuantity: number;
   quantity: number;
 }
+
+export interface FounderProfile {
+  id: string;
+  name: string;
+  role_title: string;
+  subtitle: string;
+  headline: string;
+  bio: string;
+  inspiration: string;
+  vision: string;
+  personal_message: string;
+  focus_tags: string[];
+  portrait_url: string | null;
+  updated_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}

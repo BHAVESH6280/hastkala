@@ -6,6 +6,9 @@ import { AboutStoryAndMission } from "@/components/about/AboutStoryAndMission";
 import { ArtisanChallengesAndSolutions } from "@/components/about/ArtisanChallengesAndSolutions";
 import { FounderSection } from "@/components/about/FounderSection";
 import { MarketplaceAndAiInnovation } from "@/components/about/MarketplaceAndAiInnovation";
+import { getFounderProfile } from "@/lib/founder";
+
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: "About HASTKALA — Mission, Heritage & Founder",
@@ -28,7 +31,9 @@ export const metadata: Metadata = {
   },
 };
 
-export default function AboutPage() {
+export default async function AboutPage() {
+  const founder = await getFounderProfile();
+
   return (
     <div className="bg-cream min-h-[75vh]">
       <AboutHero />
@@ -41,7 +46,7 @@ export default function AboutPage() {
 
       <ArtisanChallengesAndSolutions />
 
-      <FounderSection />
+      <FounderSection founder={founder} />
 
       <MarketplaceAndAiInnovation />
     </div>

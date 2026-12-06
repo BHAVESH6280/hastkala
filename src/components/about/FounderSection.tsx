@@ -1,17 +1,49 @@
 import React from "react";
 import Image from "next/image";
 import { Code2, Cpu, Lightbulb, Quote, Sparkles, UserRound } from "lucide-react";
+import type { FounderProfile } from "@/types/database";
+import { DEFAULT_FOUNDER_PROFILE } from "@/lib/founder-defaults";
 
 export interface FounderSectionProps {
   /**
-   * Optional path or URL to a founder photo (for example "/images/founder-bhavesh.jpg").
-   * When omitted or null, renders an intentional editorial portrait placeholder frame
-   * that can be replaced at any time without breaking layout or image requests.
+   * Dynamic founder profile loaded from Supabase (`founder_profiles` table),
+   * falling back to verified defaults when omitted.
+   */
+  founder?: FounderProfile;
+  /**
+   * Optional explicit override for portrait path/URL.
    */
   portraitSrc?: string | null;
 }
 
-export function FounderSection({ portraitSrc = null }: FounderSectionProps) {
+function getInitials(name: string): string {
+  const parts = name.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "BY";
+  return parts
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+function renderTagIcon(tag: string) {
+  const normalized = tag.toLowerCase();
+  if (normalized.includes("robot") || normalized.includes("tech")) {
+    return <Cpu className="h-3 w-3 text-ochre" aria-hidden="true" />;
+  }
+  if (normalized.includes("cod") || normalized.includes("dev") || normalized.includes("soft")) {
+    return <Code2 className="h-3 w-3 text-ochre" aria-hidden="true" />;
+  }
+  return <Sparkles className="h-3 w-3 text-ochre" aria-hidden="true" />;
+}
+
+export function FounderSection({
+  founder = DEFAULT_FOUNDER_PROFILE,
+  portraitSrc,
+}: FounderSectionProps) {
+  const activePortrait =
+    portraitSrc !== undefined ? portraitSrc : founder.portrait_url;
+  const initials = getInitials(founder.name);
+
   return (
     <section
       id="founder"
@@ -37,7 +69,7 @@ export function FounderSection({ portraitSrc = null }: FounderSectionProps) {
 
         <div className="rounded-3xl border border-maroon/20 bg-surface shadow-xl overflow-hidden">
           <div className="grid grid-cols-1 lg:grid-cols-12">
-            {/* Portrait Column — Editable Placeholder / Future Image */}
+            {/* Portrait Column — Admin-Editable Image or Placeholder */}
             <div className="lg:col-span-5 bg-gradient-to-br from-maroon-dark via-maroon to-earthy p-8 sm:p-10 flex flex-col items-center justify-center text-center text-cream relative">
               <div
                 aria-hidden="true"
@@ -49,13 +81,13 @@ export function FounderSection({ portraitSrc = null }: FounderSectionProps) {
                 }}
               />
 
-              {/* Jharokha-inspired arched portrait frame (replace portraitSrc prop when photo is ready) */}
+              {/* Jharokha-inspired arched portrait frame */}
               <div className="relative z-10 w-52 sm:w-60 aspect-[4/5] rounded-t-full rounded-b-3xl border-2 border-ochre/65 bg-maroon-dark/70 p-2.5 shadow-2xl">
-                {portraitSrc ? (
+                {activePortrait ? (
                   <div className="relative h-full w-full overflow-hidden rounded-t-full rounded-b-2xl">
                     <Image
-                      src={portraitSrc}
-                      alt="Bhavesh Yadav — Founder and Developer of HASTKALA"
+                      src={activePortrait}
+                      alt={`${founder.name} — ${founder.role_title}`}
                       fill
                       sizes="240px"
                       className="object-cover"
@@ -64,7 +96,7 @@ export function FounderSection({ portraitSrc = null }: FounderSectionProps) {
                 ) : (
                   <div
                     role="img"
-                    aria-label="Founder portrait placeholder for Bhavesh Yadav"
+                    aria-label={`Founder portrait placeholder for ${founder.name}`}
                     className="h-full w-full rounded-t-full rounded-b-2xl border border-ochre/30 bg-gradient-to-b from-maroon/90 to-espresso/95 flex flex-col items-center justify-center px-4 space-y-3"
                   >
                     <div className="flex h-20 w-20 items-center justify-center rounded-full border border-ochre/50 bg-ochre/15 text-ochre shadow-inner">
@@ -72,13 +104,13 @@ export function FounderSection({ portraitSrc = null }: FounderSectionProps) {
                     </div>
                     <div className="space-y-1">
                       <span className="inline-block font-serif text-3xl font-bold tracking-widest text-cream">
-                        BY
+                        {initials}
                       </span>
                       <p className="text-[11px] uppercase tracking-[0.18em] text-ochre/90">
                         Founder Portrait Slot
                       </p>
                       <p className="text-[11px] text-cream/65 leading-snug">
-                        Editable image placeholder — ready for founder photo
+                        Editable from Admin Console → Founder
                       </p>
                     </div>
                   </div>
@@ -87,25 +119,24 @@ export function FounderSection({ portraitSrc = null }: FounderSectionProps) {
 
               <div className="relative z-10 mt-6 space-y-1.5">
                 <h3 className="font-serif text-3xl font-bold text-cream">
-                  Bhavesh Yadav
+                  {founder.name}
                 </h3>
                 <p className="text-xs sm:text-sm font-medium text-ochre tracking-wide">
-                  Founder &amp; Developer of HASTKALA
+                  {founder.role_title}
                 </p>
-                <div className="pt-2 flex flex-wrap items-center justify-center gap-2 text-[11px] text-cream/85">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-cream/20 bg-cream/10 px-2.5 py-1">
-                    <Code2 className="h-3 w-3 text-ochre" aria-hidden="true" />
-                    Coding
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-cream/20 bg-cream/10 px-2.5 py-1">
-                    <Cpu className="h-3 w-3 text-ochre" aria-hidden="true" />
-                    Robotics
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-cream/20 bg-cream/10 px-2.5 py-1">
-                    <Sparkles className="h-3 w-3 text-ochre" aria-hidden="true" />
-                    Innovation
-                  </span>
-                </div>
+                {founder.focus_tags.length > 0 && (
+                  <div className="pt-2 flex flex-wrap items-center justify-center gap-2 text-[11px] text-cream/85">
+                    {founder.focus_tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 rounded-full border border-cream/20 bg-cream/10 px-2.5 py-1"
+                      >
+                        {renderTagIcon(tag)}
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -114,18 +145,13 @@ export function FounderSection({ portraitSrc = null }: FounderSectionProps) {
               <div className="space-y-5">
                 <div className="space-y-2">
                   <p className="text-xs font-semibold uppercase tracking-[0.2em] text-terracotta">
-                    Student Developer · Technology &amp; Heritage
+                    {founder.subtitle}
                   </p>
                   <h3 className="font-serif text-2xl sm:text-3xl font-bold text-earthy">
-                    Using Technology to Solve a Real-World Craft Challenge
+                    {founder.headline}
                   </h3>
                   <p className="text-sm sm:text-base text-clay leading-relaxed">
-                    Bhavesh Yadav is a student developer deeply interested in
-                    coding, technology, robotics, and applied innovation.
-                    HASTKALA represents his effort to put software engineering to
-                    work on a real-world challenge: helping India&apos;s
-                    traditional handicrafts gain stronger digital visibility and
-                    more direct access to customers.
+                    {founder.bio}
                   </p>
                 </div>
 
@@ -136,11 +162,7 @@ export function FounderSection({ portraitSrc = null }: FounderSectionProps) {
                       <span>Inspiration</span>
                     </div>
                     <p className="text-xs sm:text-sm text-clay leading-relaxed">
-                      Seeing how much skill and heritage exist inside
-                      traditional handmade crafts—while modern digital tools and
-                      multilingual platforms remain out of reach for many
-                      independent artisans—inspired building HASTKALA from the
-                      ground up.
+                      {founder.inspiration}
                     </p>
                   </div>
 
@@ -150,10 +172,7 @@ export function FounderSection({ portraitSrc = null }: FounderSectionProps) {
                       <span>Vision for HASTKALA</span>
                     </div>
                     <p className="text-xs sm:text-sm text-clay leading-relaxed">
-                      Grow HASTKALA into a dependable, accessible craft platform
-                      where Indian-language voice assistants, transparent
-                      storytelling, and modern web engineering empower artisans
-                      across regions.
+                      {founder.vision}
                     </p>
                   </div>
                 </div>
@@ -166,14 +185,10 @@ export function FounderSection({ portraitSrc = null }: FounderSectionProps) {
                   <span>Founder&apos;s Personal Message</span>
                 </div>
                 <p className="font-serif text-lg sm:text-xl italic text-earthy leading-relaxed">
-                  &ldquo;I believe technology should do more than make our lives
-                  convenient. It should create opportunities, preserve our
-                  heritage, and help people move forward. Through HASTKALA, I
-                  aim to connect India&apos;s traditional craftsmanship with the
-                  possibilities of digital innovation.&rdquo;
+                  &ldquo;{founder.personal_message}&rdquo;
                 </p>
                 <footer className="text-xs font-semibold text-terracotta-dark">
-                  — Bhavesh Yadav, Founder &amp; Developer of HASTKALA
+                  — {founder.name}, {founder.role_title}
                 </footer>
               </blockquote>
             </div>

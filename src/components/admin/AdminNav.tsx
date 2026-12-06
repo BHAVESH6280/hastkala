@@ -13,6 +13,7 @@ import {
   BarChart3,
   MessageSquare,
   Bell,
+  UserRound,
 } from "lucide-react";
 
 const ADMIN_LINKS = [
@@ -25,6 +26,7 @@ const ADMIN_LINKS = [
   { href: "/admin/reviews", label: "Reviews", icon: MessageSquare },
   { href: "/admin/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/admin/notifications", label: "Notifications", icon: Bell },
+  { href: "/admin/founder", label: "Founder", icon: UserRound },
 ];
 
 export function AdminNav() {
