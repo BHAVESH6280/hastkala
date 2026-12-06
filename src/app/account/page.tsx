@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense } from "react";
 import type { Metadata } from "next";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "My Account",
-  description: "Manage your HASTKALA profile, saved addresses, and notifications.",
+  description: "Manage your HASTKALA profile, SMS verification, saved addresses, and notifications.",
 };
 
 export default async function AccountPage() {
@@ -18,9 +18,10 @@ export default async function AccountPage() {
 
   let addresses: Address[] = [];
   let notifications: Notification[] = [];
+  let authPhoneVerified = false;
 
   if (supabase && ctx.user) {
-    const [addrRes, notifRes] = await Promise.all([
+    const [addrRes, notifRes, authRes] = await Promise.all([
       supabase
         .from("addresses")
         .select("*")
@@ -33,20 +34,31 @@ export default async function AccountPage() {
         .eq("user_id", ctx.user.id)
         .order("created_at", { ascending: false })
         .limit(30),
+      supabase.auth.getUser(),
     ]);
     addresses = (addrRes.data as Address[]) ?? [];
     notifications = (notifRes.data as Notification[]) ?? [];
+    authPhoneVerified = Boolean(authRes.data.user?.phone_confirmed_at);
   }
 
   return (
     <div className="bg-cream min-h-[75vh]">
-      <AccountClient
-        initialProfile={ctx.profile}
-        initialAddresses={addresses}
-        initialNotifications={notifications}
-        artisanProfile={ctx.artisanProfile}
-        isAdmin={ctx.isAdmin}
-      />
+      <Suspense
+        fallback={
+          <div className="p-12 text-center text-sm text-clay">
+            Loading account...
+          </div>
+        }
+      >
+        <AccountClient
+          initialProfile={ctx.profile}
+          initialAddresses={addresses}
+          initialNotifications={notifications}
+          artisanProfile={ctx.artisanProfile}
+          isAdmin={ctx.isAdmin}
+          authPhoneVerified={authPhoneVerified}
+        />
+      </Suspense>
     </div>
   );
 }

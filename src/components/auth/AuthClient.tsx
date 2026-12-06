@@ -11,20 +11,34 @@ import {
   Sparkles,
   RefreshCw,
   KeyRound,
+  Smartphone,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { useStorefront } from "@/components/providers/StorefrontProvider";
 import { useToast } from "@/components/ui/ToastProvider";
 
-type AuthMode = "login" | "register" | "otp" | "reset";
+type AuthMode = "login" | "register" | "sms" | "otp" | "reset";
+
+function normalizeE164(raw: string): string {
+  const cleaned = raw.replace(/[\s\-()]/g, "");
+  if (cleaned.startsWith("+")) return cleaned;
+  if (/^[6-9]\d{9}$/.test(cleaned)) return `+91${cleaned}`;
+  if (/^\d{10,15}$/.test(cleaned)) return `+${cleaned}`;
+  return cleaned;
+}
 
 export function AuthClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectTo = searchParams.get("redirectTo") || "/account";
-  const initialMode =
-    searchParams.get("mode") === "register" ? "register" : "login";
+  const initialModeParam = searchParams.get("mode");
+  const initialMode: AuthMode =
+    initialModeParam === "register"
+      ? "register"
+      : initialModeParam === "sms"
+      ? "sms"
+      : "login";
 
   const { refreshSessionData } = useStorefront();
   const { showToast } = useToast();
@@ -36,6 +50,9 @@ export function AuthClient() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [phone, setPhone] = useState("");
+  const [smsOtp, setSmsOtp] = useState("");
+  const [smsSent, setSmsSent] = useState(false);
   const [otpCode, setOtpCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -47,7 +64,6 @@ export function AuthClient() {
 
   const configured = isSupabaseConfigured();
 
-  // Read auth callback errors from query params or URL hash (#error=...)
   useEffect(() => {
     const queryErrDesc = searchParams.get("error_description");
     const queryErrCode = searchParams.get("error_code");
@@ -71,7 +87,7 @@ export function AuthClient() {
         combinedCode === "otp_expired"
           ? "Your email confirmation link expired or was already used (if you signed up twice, only the newest email works). Enter your email below and click 'Resend Confirmation Email'."
           : combinedDesc ||
-            "Email verification could not be completed. Please resend the confirmation link or sign in with an OTP code.";
+            "Verification could not be completed. Please try again or sign in with SMS OTP.";
       queueMicrotask(() => {
         setError(friendly);
         setNeedsEmailConfirm(true);
@@ -79,7 +95,6 @@ export function AuthClient() {
     }
   }, [searchParams]);
 
-  // Cooldown timer for resend rate-limit protection (Supabase 60s limit)
   useEffect(() => {
     if (cooldown <= 0) return;
     const timer = setTimeout(() => setCooldown((c) => c - 1), 1000);
@@ -113,15 +128,24 @@ export function AuthClient() {
       if (resendErr) throw resendErr;
       setCooldown(60);
       setMessage(
-        `A fresh confirmation email was sent to ${email.trim()}. Please wait a moment and click ONLY the latest email in your inbox or spam folder.`
+        `A fresh confirmation email was sent to ${email.trim()}. Please wait a moment and click ONLY the latest email.`
       );
       showToast("Confirmation email resent!", "success");
     } catch (err) {
-      setError(
+      const raw =
         err instanceof Error
           ? err.message
-          : "Could not resend confirmation email."
-      );
+          : "Could not resend confirmation email.";
+      if (
+        raw.toLowerCase().includes("rate limit") ||
+        raw.toLowerCase().includes("429")
+      ) {
+        setError(
+          "Email rate limit exceeded: Supabase's built-in mailer allows only 2 emails/hour. Use SMS OTP verification, configure Custom SMTP, or disable 'Confirm email' in Supabase Auth → Providers."
+        );
+      } else {
+        setError(raw);
+      }
     } finally {
       setResending(false);
     }
@@ -154,7 +178,7 @@ export function AuthClient() {
           ) {
             setNeedsEmailConfirm(true);
             throw new Error(
-              "Your email is not confirmed yet. Click 'Resend Confirmation Email' below (or check your latest inbox/spam email), or use 'Email Code / Magic Link' to sign in."
+              "Your email is not confirmed yet. Click 'Resend Confirmation Email' below, or switch to the 'SMS OTP' tab."
             );
           }
           throw signInError;
@@ -195,8 +219,49 @@ export function AuthClient() {
           setNeedsEmailConfirm(true);
           setCooldown(60);
           setMessage(
-            `Confirmation email sent to ${email.trim()}! Open the newest email (check Spam/Promotions too) and click the link once to verify your account.`
+            `Confirmation email sent to ${email.trim()}! Open the newest email and click the link once to verify your account.`
           );
+        }
+      } else if (mode === "sms") {
+        const normalizedPhone = normalizeE164(phone);
+        if (!/^\+\d{10,15}$/.test(normalizedPhone)) {
+          throw new Error(
+            "Enter a valid 10-digit Indian mobile number (e.g. 9876543210) or full E.164 number (+919876543210)."
+          );
+        }
+
+        if (!smsSent) {
+          const { error: smsErr } = await supabase.auth.signInWithOtp({
+            phone: normalizedPhone,
+          });
+          if (smsErr) {
+            if (
+              smsErr.message.toLowerCase().includes("phone") ||
+              smsErr.message.toLowerCase().includes("provider") ||
+              smsErr.message.toLowerCase().includes("sms")
+            ) {
+              throw new Error(
+                `${smsErr.message}. Enable the Phone provider + SMS provider (Twilio / Test Phone Numbers) in Supabase Dashboard → Authentication → Providers → Phone.`
+              );
+            }
+            throw smsErr;
+          }
+          setPhone(normalizedPhone);
+          setSmsSent(true);
+          setCooldown(30);
+          setMessage(`A 6-digit SMS verification code was sent to ${normalizedPhone}.`);
+          showToast("SMS OTP sent!", "success");
+        } else {
+          const { error: verifyErr } = await supabase.auth.verifyOtp({
+            phone: normalizedPhone,
+            token: smsOtp.trim(),
+            type: "sms",
+          });
+          if (verifyErr) throw verifyErr;
+          await refreshSessionData();
+          showToast("Phone verified! Welcome to HASTKALA.", "success");
+          router.push(redirectTo);
+          router.refresh();
         }
       } else if (mode === "otp") {
         if (!otpSent) {
@@ -243,7 +308,7 @@ export function AuthClient() {
         raw.toLowerCase().includes("seconds")
       ) {
         setError(
-          "Email rate limit exceeded: Supabase's built-in mailer allows only 2 emails/hour across hosted projects. Connect Custom SMTP in Supabase Authentication → SMTP Settings (and raise Authentication → Rate Limits) to remove this limit, or toggle 'Confirm email' off under Authentication → Providers → Email."
+          "Email rate limit exceeded: Supabase's built-in mailer allows only 2 emails/hour on hosted projects. Use SMS OTP verification, connect Custom SMTP in Supabase Authentication → SMTP Settings, or toggle 'Confirm email' off under Authentication → Providers → Email."
         );
       } else {
         setError(raw);
@@ -265,6 +330,8 @@ export function AuthClient() {
               ? "Sign In to HASTKALA"
               : mode === "register"
               ? "Create Account"
+              : mode === "sms"
+              ? "Phone / SMS Verification"
               : mode === "otp"
               ? "Email Code / Link"
               : "Reset Password"}
@@ -273,7 +340,7 @@ export function AuthClient() {
         </div>
 
         {/* Mode switcher */}
-        <div className="grid grid-cols-3 rounded-full bg-cream-dark p-1 mb-6 text-xs font-medium">
+        <div className="grid grid-cols-4 rounded-full bg-cream-dark p-1 mb-6 text-[11px] font-semibold">
           <button
             type="button"
             onClick={() => {
@@ -303,6 +370,22 @@ export function AuthClient() {
             }`}
           >
             Register
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode("sms");
+              setSmsSent(false);
+              setError(null);
+              setMessage(null);
+            }}
+            className={`rounded-full py-2 transition ${
+              mode === "sms"
+                ? "bg-surface text-earthy shadow-sm"
+                : "text-clay hover:text-earthy"
+            }`}
+          >
+            SMS OTP
           </button>
           <button
             type="button"
@@ -425,26 +508,87 @@ export function AuthClient() {
             </>
           )}
 
-          <div>
-            <label
-              htmlFor="auth-email"
-              className="block text-xs font-medium text-earthy mb-1.5"
-            >
-              Email Address
-            </label>
-            <div className="relative">
-              <Mail className="h-4 w-4 text-clay absolute left-3.5 top-3" />
-              <input
-                id="auth-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-sm text-espresso focus:border-terracotta focus:outline-none"
-              />
+          {mode === "sms" ? (
+            <>
+              <div>
+                <label
+                  htmlFor="auth-phone"
+                  className="block text-xs font-medium text-earthy mb-1.5"
+                >
+                  Mobile Number (India +91 or E.164)
+                </label>
+                <div className="relative">
+                  <Smartphone className="h-4 w-4 text-clay absolute left-3.5 top-3" />
+                  <input
+                    id="auth-phone"
+                    type="tel"
+                    required
+                    disabled={smsSent}
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="9876543210 or +919876543210"
+                    className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-sm text-espresso focus:border-terracotta focus:outline-none disabled:opacity-70"
+                  />
+                </div>
+              </div>
+
+              {smsSent && (
+                <div className="space-y-2">
+                  <label
+                    htmlFor="auth-sms-otp"
+                    className="block text-xs font-medium text-earthy"
+                  >
+                    6-Digit SMS Verification Code
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="h-4 w-4 text-clay absolute left-3.5 top-3" />
+                    <input
+                      id="auth-sms-otp"
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      value={smsOtp}
+                      onChange={(e) => setSmsOtp(e.target.value)}
+                      placeholder="123456"
+                      className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-sm tracking-widest text-espresso focus:border-terracotta focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSmsSent(false);
+                      setSmsOtp("");
+                      setMessage(null);
+                    }}
+                    className="text-xs text-terracotta hover:underline"
+                  >
+                    Change phone number
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div>
+              <label
+                htmlFor="auth-email"
+                className="block text-xs font-medium text-earthy mb-1.5"
+              >
+                Email Address
+              </label>
+              <div className="relative">
+                <Mail className="h-4 w-4 text-clay absolute left-3.5 top-3" />
+                <input
+                  id="auth-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-sm text-espresso focus:border-terracotta focus:outline-none"
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           {(mode === "login" || mode === "register") && (
             <div>
@@ -517,6 +661,10 @@ export function AuthClient() {
               ? accountIntent === "artisan"
                 ? "Create Account & Continue"
                 : "Create Account"
+              : mode === "sms"
+              ? smsSent
+                ? "Verify SMS Code & Sign In"
+                : "Send SMS Verification Code"
               : mode === "otp"
               ? otpSent
                 ? "Verify Code & Sign In"
