@@ -88,9 +88,9 @@ export async function runHastkalaAssistant(params: {
   };
 
   const client = getGeminiClient();
-  const { chatModel, gatewayModel } = getAiModels();
+  const { chatFallbackModels, gatewayModel } = getAiModels();
 
-  // 1. Primary: Google Gemini Interactions API with stateful/tool-calling loop
+  // 1. Primary: Google Gemini Interactions API with stateful/tool-calling loop & fast model failover
   if (client) {
     const recentHistory = (params.history ?? []).slice(-6);
     const historyPrefix =
@@ -100,68 +100,89 @@ export async function runHastkalaAssistant(params: {
             .join("\n")}\n\nLatest user message: `
         : "";
 
-    let interaction = await client.interactions.create({
-      model: chatModel,
-      system_instruction: systemInstruction,
-      input: `${historyPrefix}${params.message}`,
-      tools: AI_TOOL_DECLARATIONS,
-      previous_interaction_id: params.previousInteractionId || undefined,
-      store: true,
-    });
+    let lastError: unknown = null;
+    for (const activeModel of chatFallbackModels) {
+      try {
+        let interaction = await client.interactions.create(
+          {
+            model: activeModel,
+            system_instruction: systemInstruction,
+            input: `${historyPrefix}${params.message}`,
+            tools: AI_TOOL_DECLARATIONS,
+            previous_interaction_id: params.previousInteractionId || undefined,
+            store: true,
+          },
+          { maxRetries: 0, timeout: 20000 }
+        );
 
-    for (let stepIdx = 0; stepIdx < 4; stepIdx++) {
-      const steps = (interaction.steps ?? []) as Array<{
-        type?: string;
-        id?: string;
-        name?: string;
-        arguments?: Record<string, unknown>;
-      }>;
-      const functionCalls = steps.filter(
-        (s) => s.type === "function_call" && s.id && s.name
-      );
-      if (functionCalls.length === 0) {
-        break;
-      }
-
-      const functionResults = await Promise.all(
-        functionCalls.map(async (fc) => {
-          const result = await executeAiTool(
-            fc.name!,
-            (fc.arguments ?? {}) as Record<string, unknown>,
-            params.sessionCtx,
-            acc,
-            params.currentRoute
+        for (let stepIdx = 0; stepIdx < 4; stepIdx++) {
+          const steps = (interaction.steps ?? []) as Array<{
+            type?: string;
+            id?: string;
+            name?: string;
+            arguments?: Record<string, unknown>;
+          }>;
+          const functionCalls = steps.filter(
+            (s) => s.type === "function_call" && s.id && s.name
           );
-          return {
-            type: "function_result" as const,
-            call_id: fc.id!,
-            name: fc.name!,
-            result: JSON.stringify(result),
-          };
-        })
-      );
+          if (functionCalls.length === 0) {
+            break;
+          }
 
-      interaction = await client.interactions.create({
-        model: chatModel,
-        system_instruction: systemInstruction,
-        tools: AI_TOOL_DECLARATIONS,
-        previous_interaction_id: interaction.id,
-        input: functionResults,
-        store: true,
-      });
+          const functionResults = await Promise.all(
+            functionCalls.map(async (fc) => {
+              const result = await executeAiTool(
+                fc.name!,
+                (fc.arguments ?? {}) as Record<string, unknown>,
+                params.sessionCtx,
+                acc,
+                params.currentRoute
+              );
+              return {
+                type: "function_result" as const,
+                call_id: fc.id!,
+                name: fc.name!,
+                result: JSON.stringify(result),
+              };
+            })
+          );
+
+          interaction = await client.interactions.create(
+            {
+              model: activeModel,
+              system_instruction: systemInstruction,
+              tools: AI_TOOL_DECLARATIONS,
+              previous_interaction_id: interaction.id,
+              input: functionResults,
+              store: true,
+            },
+            { maxRetries: 0, timeout: 20000 }
+          );
+        }
+
+        const reply =
+          interaction.output_text?.trim() ||
+          "I checked the marketplace for you. Please review the details below.";
+
+        return {
+          reply,
+          locale: effectiveLocale,
+          provider: `gemini:${activeModel}`,
+          interactionId: interaction.id,
+          ...acc,
+        };
+      } catch (err) {
+        lastError = err;
+        // Reset partial tool state before trying next fallback model if initial turn failed
+        if (acc.toolsUsed.length > 0) {
+          throw err;
+        }
+      }
     }
 
-    const reply =
-      interaction.output_text?.trim() ||
-      "I checked the marketplace for you. Please review the details below.";
-
-    return {
-      reply,
-      locale: effectiveLocale,
-      provider: `gemini:${chatModel}`,
-      interactionId: interaction.id,
-      ...acc,
-    };
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("HASTKALA AI models are temporarily busy. Please try again.");
   }
 
   // 2. Fallback: Vercel AI Gateway (OpenAI-compatible tool calling)

@@ -8,7 +8,11 @@ import {
 export function getGeminiClient(): GoogleGenAI | null {
   const { geminiApiKey } = getAiProviderKeys();
   if (!geminiApiKey) return null;
-  return new GoogleGenAI({ apiKey: geminiApiKey });
+  return new GoogleGenAI({
+    apiKey: geminiApiKey,
+    apiVersion: "v1beta",
+    httpOptions: { timeout: 20000 },
+  });
 }
 
 export async function runStructuredJsonPrompt<T>(params: {
@@ -20,22 +24,39 @@ export async function runStructuredJsonPrompt<T>(params: {
   const { fastModel, gatewayModel } = getAiModels();
 
   if (client) {
-    const interaction = await client.interactions.create({
-      model: fastModel,
-      system_instruction: params.systemInstruction,
-      input: params.prompt,
-      response_mime_type: "application/json",
-      response_format: params.schema as never,
-      store: false,
-    });
-    const text = interaction.output_text?.trim() || "";
-    if (!text) {
-      throw new Error("Gemini returned an empty structured response.");
+    const modelsToTry = Array.from(
+      new Set([fastModel, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
+    );
+    let lastError: unknown = null;
+
+    for (const model of modelsToTry) {
+      try {
+        const interaction = await client.interactions.create(
+          {
+            model,
+            system_instruction: params.systemInstruction,
+            input: params.prompt,
+            response_mime_type: "application/json",
+            response_format: params.schema as never,
+            store: false,
+          },
+          { maxRetries: 0, timeout: 20000 }
+        );
+        const text = interaction.output_text?.trim() || "";
+        if (text) {
+          return {
+            data: JSON.parse(text) as T,
+            provider: `gemini:${model}`,
+          };
+        }
+      } catch (err) {
+        lastError = err;
+      }
     }
-    return {
-      data: JSON.parse(text) as T,
-      provider: `gemini:${fastModel}`,
-    };
+
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Gemini failed to return a structured response.");
   }
 
   const { aiGatewayKey } = getAiProviderKeys();

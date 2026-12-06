@@ -81,34 +81,37 @@ export async function transcribeSpeechAudio(params: {
     let lastError: unknown = null;
     for (const model of modelsToTry) {
       try {
-        const interaction = await client.interactions.create({
-          model,
-          input: [
-            {
-              type: "audio",
-              data: base64Audio,
-              mime_type: safeMime,
-            },
-            {
-              type: "text",
-              text:
-                `Transcribe this Indian marketplace voice command verbatim in its spoken language and native script. ` +
-                `User's current UI language hint: ${hintMeta.name} (${hintMeta.code}, ${hintMeta.script}). ` +
-                `Also detect the spoken ISO/BCP-47 language code (e.g. hi, gu, ta, bn, mr, pa, te, kn, ml, or, as, ur, en, mai, ne, kok, sa, doi, brx, ks, mni, sat, sd). ` +
-                `Return strict JSON with keys "transcript" and "detected_locale".`,
-            },
-          ],
-          response_mime_type: "application/json",
-          response_format: {
-            type: "object",
-            properties: {
-              transcript: { type: "string" },
-              detected_locale: { type: "string" },
-            },
-            required: ["transcript", "detected_locale"],
-          } as never,
-          store: false,
-        });
+        const interaction = await client.interactions.create(
+          {
+            model,
+            input: [
+              {
+                type: "audio",
+                data: base64Audio,
+                mime_type: safeMime,
+              },
+              {
+                type: "text",
+                text:
+                  `Transcribe this Indian marketplace voice command verbatim in its spoken language and native script. ` +
+                  `User's current UI language hint: ${hintMeta.name} (${hintMeta.code}, ${hintMeta.script}). ` +
+                  `Also detect the spoken ISO/BCP-47 language code (e.g. hi, gu, ta, bn, mr, pa, te, kn, ml, or, as, ur, en, mai, ne, kok, sa, doi, brx, ks, mni, sat, sd). ` +
+                  `Return strict JSON with keys "transcript" and "detected_locale".`,
+              },
+            ],
+            response_mime_type: "application/json",
+            response_format: {
+              type: "object",
+              properties: {
+                transcript: { type: "string" },
+                detected_locale: { type: "string" },
+              },
+              required: ["transcript", "detected_locale"],
+            } as never,
+            store: false,
+          },
+          { maxRetries: 0, timeout: 20000 }
+        );
 
         const rawText = interaction.output_text?.trim() || "";
         if (rawText) {
@@ -174,6 +177,7 @@ export async function synthesizeSpeechAudio(params: {
         body: JSON.stringify({
           inputs: [cleanText],
           target_language_code: meta.sarvamCode,
+          speaker: "kavya",
           model: "bulbul:v3",
           pace,
           speech_sample_rate: 22050,
@@ -208,27 +212,39 @@ export async function synthesizeSpeechAudio(params: {
       );
     }
 
-    const interaction = await client.interactions.create({
-      model: ttsModel,
-      input: cleanText,
-      response_modalities: ["audio"],
-      generation_config: {
-        speech_config: [
+    const ttsCandidates = Array.from(
+      new Set([ttsModel, "gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"])
+    );
+    for (const activeTtsModel of ttsCandidates) {
+      try {
+        const interaction = await client.interactions.create(
           {
-            language: meta.bcp47,
-            voice: "Aoede",
+            model: activeTtsModel,
+            input: cleanText,
+            response_modalities: ["audio"],
+            generation_config: {
+              speech_config: [
+                {
+                  language: meta.bcp47,
+                  voice: "Aoede",
+                },
+              ],
+            },
+            store: false,
           },
-        ],
-      },
-      store: false,
-    });
+          { maxRetries: 0, timeout: 20000 }
+        );
 
-    if (interaction.output_audio?.data) {
-      return {
-        audioBase64: interaction.output_audio.data,
-        mimeType: interaction.output_audio.mime_type || "audio/wav",
-        provider: `gemini:${ttsModel}`,
-      };
+        if (interaction.output_audio?.data) {
+          return {
+            audioBase64: interaction.output_audio.data,
+            mimeType: interaction.output_audio.mime_type || "audio/wav",
+            provider: `gemini:${activeTtsModel}`,
+          };
+        }
+      } catch {
+        // Try next TTS candidate
+      }
     }
 
     throw new TtsUnavailableError(

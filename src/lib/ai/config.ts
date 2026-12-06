@@ -42,7 +42,15 @@ export function getAiProviderKeys() {
 
 export function getAiModels() {
   return {
-    chatModel: process.env.GEMINI_CHAT_MODEL?.trim() || "gemini-4-hydrogen",
+    chatModel: process.env.GEMINI_CHAT_MODEL?.trim() || "gemini-3.5-flash-lite",
+    chatFallbackModels: Array.from(
+      new Set([
+        process.env.GEMINI_CHAT_MODEL?.trim() || "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen",
+      ])
+    ),
     fastModel: process.env.GEMINI_FAST_MODEL?.trim() || "gemini-3.5-flash-lite",
     transcribeModel:
       process.env.GEMINI_TRANSCRIBE_MODEL?.trim() || "gemini-3.5-transcribe",
