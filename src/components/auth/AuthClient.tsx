@@ -12,22 +12,22 @@ import {
   RefreshCw,
   KeyRound,
   Smartphone,
+  AlertCircle,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { isValidE164, normalizeIndianE164 } from "@/lib/auth/phone";
 import { useStorefront } from "@/components/providers/StorefrontProvider";
 import { useToast } from "@/components/ui/ToastProvider";
 
 type AuthTab = "login" | "register" | "reset";
-type SignInChannel = "password" | "sms" | "email_otp";
-type RegisterChannel = "email" | "sms";
+type SignInChannel = "password" | "sms" | "mobile_pass" | "email_otp";
+type RegisterChannel = "email" | "sms" | "mobile_pass";
 
-function normalizeE164(raw: string): string {
-  const cleaned = raw.replace(/[\s\-()]/g, "");
-  if (cleaned.startsWith("+")) return cleaned;
-  if (/^[6-9]\d{9}$/.test(cleaned)) return `+91${cleaned}`;
-  if (/^\d{10,15}$/.test(cleaned)) return `+${cleaned}`;
-  return cleaned;
+interface MobileCapabilityStatus {
+  checked: boolean;
+  phoneOtpEnabled: boolean;
+  mobilePasswordReady: boolean;
 }
 
 export function AuthClient() {
@@ -52,6 +52,12 @@ export function AuthClient() {
     searchParams.get("intent") === "artisan" ? "artisan" : "customer"
   );
 
+  const [mobileStatus, setMobileStatus] = useState<MobileCapabilityStatus>({
+    checked: false,
+    phoneOtpEnabled: false,
+    mobilePasswordReady: false,
+  });
+
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -69,6 +75,36 @@ export function AuthClient() {
   const [message, setMessage] = useState<string | null>(null);
 
   const configured = isSupabaseConfigured();
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/mobile", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { phoneOtpEnabled?: boolean; mobilePasswordReady?: boolean } | null) => {
+        if (!data || cancelled) return;
+        const phoneOtpEnabled = Boolean(data.phoneOtpEnabled);
+        const mobilePasswordReady = Boolean(data.mobilePasswordReady);
+        setMobileStatus({
+          checked: true,
+          phoneOtpEnabled,
+          mobilePasswordReady,
+        });
+        // If SMS OTP is off on Supabase but Mobile + Password is configured, prefer Mobile + Password
+        if (!phoneOtpEnabled && mobilePasswordReady) {
+          setRegisterChannel((prev) => (prev === "sms" ? "mobile_pass" : prev));
+          setSignInChannel((prev) => (prev === "sms" ? "mobile_pass" : prev));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setMobileStatus((prev) => ({ ...prev, checked: true }));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const queryErrDesc = searchParams.get("error_description");
@@ -93,7 +129,7 @@ export function AuthClient() {
         combinedCode === "otp_expired"
           ? "Your email confirmation link expired or was already used (if you signed up twice, only the newest email works). Enter your email below and click 'Resend Confirmation Email'."
           : combinedDesc ||
-            "Verification could not be completed. Please try again or use Mobile SMS OTP.";
+            "Verification could not be completed. Please try again.";
       queueMicrotask(() => {
         setError(friendly);
         setNeedsEmailConfirm(true);
@@ -118,16 +154,24 @@ export function AuthClient() {
       lower.includes("429") ||
       lower.includes("seconds")
     ) {
-      return "Email rate limit exceeded: Supabase's built-in mailer allows only 2 emails/hour on hosted projects. Use Mobile SMS OTP, connect Custom SMTP in Supabase Authentication → SMTP Settings, or toggle 'Confirm email' off under Authentication → Providers → Email.";
+      return "Email rate limit exceeded: Supabase's built-in mailer allows only 2 emails/hour on free projects. Wait a few minutes or connect Custom SMTP in Supabase Authentication → SMTP Settings.";
     }
     if (
       lower.includes("unsupported phone provider") ||
       lower.includes("phone logins are disabled") ||
-      lower.includes("sms")
+      lower.includes("phone_provider_disabled")
     ) {
-      return `${raw}. Enable Phone & an SMS provider (or Test Phone Numbers) in Supabase Dashboard → Authentication → Providers → Phone.`;
+      return mobileStatus.mobilePasswordReady
+        ? "SMS OTP is not enabled on Supabase yet. Please use Mobile + Password or Email instead."
+        : "Mobile SMS OTP is currently disabled on Supabase (no SMS provider configured). Please register or sign in using Email, or ask the site admin to enable Phone Auth / SUPABASE_SERVICE_ROLE_KEY.";
     }
     return raw;
+  };
+
+  const resetFeedback = () => {
+    setError(null);
+    setMessage(null);
+    setNeedsEmailConfirm(false);
   };
 
   const handleResendConfirmation = async () => {
@@ -154,7 +198,7 @@ export function AuthClient() {
       if (resendErr) throw resendErr;
       setCooldown(60);
       setMessage(
-        `A fresh confirmation email was sent to ${email.trim()}. Please wait a moment and click ONLY the latest email.`
+        `A fresh confirmation email was sent to ${email.trim()}. Please check your inbox/spam and click ONLY the latest email.`
       );
       showToast("Confirmation email resent!", "success");
     } catch (err) {
@@ -166,12 +210,11 @@ export function AuthClient() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setMessage(null);
+    resetFeedback();
 
     if (!configured) {
       setError(
-        "Supabase environment variables are not configured yet. Please check .env.local."
+        "Supabase environment variables are not configured yet. Please check your environment configuration."
       );
       return;
     }
@@ -215,15 +258,48 @@ export function AuthClient() {
             setNeedsEmailConfirm(true);
             setCooldown(60);
             setMessage(
-              `Confirmation email sent to ${email.trim()}! Open the newest email and click the link once to verify your account.`
+              `Confirmation email sent to ${email.trim()}! Open the newest email and click the confirmation link to activate your account.`
             );
           }
           return;
         }
 
+        if (registerChannel === "mobile_pass") {
+          const normalizedPhone = normalizeIndianE164(phone);
+          if (!isValidE164(normalizedPhone)) {
+            throw new Error(
+              "Enter a valid 10-digit Indian mobile number (e.g. 9876543210) or full +91 number."
+            );
+          }
+          if (password.length < 8) {
+            throw new Error("Password must be at least 8 characters long.");
+          }
+
+          const res = await fetch("/api/auth/mobile", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "register",
+              fullName: fullName.trim(),
+              phone: normalizedPhone,
+              password,
+            }),
+          });
+          const data = (await res.json()) as { success?: boolean; error?: string };
+          if (!res.ok) {
+            throw new Error(data.error || "Mobile registration failed.");
+          }
+
+          await refreshSessionData();
+          showToast("Account created with your mobile number!", "success");
+          router.push(nextTarget);
+          router.refresh();
+          return;
+        }
+
         // Register with Mobile Number (SMS OTP)
-        const normalizedPhone = normalizeE164(phone);
-        if (!/^\+\d{10,15}$/.test(normalizedPhone)) {
+        const normalizedPhone = normalizeIndianE164(phone);
+        if (!isValidE164(normalizedPhone)) {
           throw new Error(
             "Enter a valid 10-digit Indian mobile number (e.g. 9876543210) or full E.164 number (+919876543210)."
           );
@@ -275,7 +351,7 @@ export function AuthClient() {
             ) {
               setNeedsEmailConfirm(true);
               throw new Error(
-                "Your email is not confirmed yet. Click 'Resend Confirmation Email' below, or sign in via Mobile SMS OTP."
+                "Your email is not confirmed yet. Click 'Resend Confirmation Email' below."
               );
             }
             throw signInError;
@@ -287,9 +363,38 @@ export function AuthClient() {
           return;
         }
 
+        if (signInChannel === "mobile_pass") {
+          const normalizedPhone = normalizeIndianE164(phone);
+          if (!isValidE164(normalizedPhone)) {
+            throw new Error(
+              "Enter a valid 10-digit Indian mobile number (e.g. 9876543210) or full +91 number."
+            );
+          }
+
+          const res = await fetch("/api/auth/mobile", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "login",
+              phone: normalizedPhone,
+              password,
+            }),
+          });
+          const data = (await res.json()) as { success?: boolean; error?: string };
+          if (!res.ok) {
+            throw new Error(data.error || "Mobile sign-in failed.");
+          }
+
+          await refreshSessionData();
+          showToast("Signed in via mobile number!", "success");
+          router.push(redirectTo);
+          router.refresh();
+          return;
+        }
+
         if (signInChannel === "sms") {
-          const normalizedPhone = normalizeE164(phone);
-          if (!/^\+\d{10,15}$/.test(normalizedPhone)) {
+          const normalizedPhone = normalizeIndianE164(phone);
+          if (!isValidE164(normalizedPhone)) {
             throw new Error(
               "Enter a valid 10-digit Indian mobile number (e.g. 9876543210) or full E.164 number (+919876543210)."
             );
@@ -368,14 +473,27 @@ export function AuthClient() {
     }
   };
 
+  const isPhoneChannel =
+    (tab === "register" &&
+      (registerChannel === "sms" || registerChannel === "mobile_pass")) ||
+    (tab === "login" &&
+      (signInChannel === "sms" || signInChannel === "mobile_pass"));
+
+  const isSmsChannel =
+    (tab === "register" && registerChannel === "sms") ||
+    (tab === "login" && signInChannel === "sms");
+
+  const smsUnavailableWarning =
+    mobileStatus.checked && !mobileStatus.phoneOtpEnabled && isSmsChannel;
+
   return (
-    <div className="min-h-[75vh] bg-indian-pattern py-12 px-4 flex items-center justify-center">
-      <div className="w-full max-w-md rounded-3xl border border-border-warm bg-surface p-8 shadow-sm">
+    <div className="min-h-[75vh] bg-indian-pattern py-6 sm:py-12 px-3 sm:px-4 flex items-center justify-center">
+      <div className="w-full max-w-md rounded-3xl border border-border-warm bg-surface p-5 sm:p-8 shadow-sm">
         <div className="text-center mb-6">
           <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-terracotta text-white font-serif text-xl font-bold">
             ह
           </span>
-          <h1 className="mt-3 font-serif text-3xl font-bold text-earthy">
+          <h1 className="mt-3 font-serif text-2xl sm:text-3xl font-bold text-earthy">
             {tab === "login"
               ? "Sign In to HASTKALA"
               : tab === "register"
@@ -393,10 +511,9 @@ export function AuthClient() {
               setTab("login");
               setSmsSent(false);
               setEmailOtpSent(false);
-              setError(null);
-              setMessage(null);
+              resetFeedback();
             }}
-            className={`rounded-full py-2 transition ${
+            className={`rounded-full py-2.5 transition ${
               tab === "login"
                 ? "bg-surface text-earthy shadow-sm"
                 : "text-clay hover:text-earthy"
@@ -410,10 +527,9 @@ export function AuthClient() {
               setTab("register");
               setSmsSent(false);
               setEmailOtpSent(false);
-              setError(null);
-              setMessage(null);
+              resetFeedback();
             }}
-            className={`rounded-full py-2 transition ${
+            className={`rounded-full py-2.5 transition ${
               tab === "register"
                 ? "bg-surface text-earthy shadow-sm"
                 : "text-clay hover:text-earthy"
@@ -469,6 +585,50 @@ export function AuthClient() {
           </div>
         )}
 
+        {smsUnavailableWarning && (
+          <div
+            role="note"
+            className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 space-y-2"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
+              <p>
+                <strong>SMS OTP is not active yet:</strong> Phone authentication
+                with Twilio/SMS is currently turned off in Supabase. You can{" "}
+                {mobileStatus.mobilePasswordReady
+                  ? "use Mobile + Password or Email right now."
+                  : "register and sign in with Email right now."}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {mobileStatus.mobilePasswordReady && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tab === "register") setRegisterChannel("mobile_pass");
+                    else setSignInChannel("mobile_pass");
+                    resetFeedback();
+                  }}
+                  className="rounded-full bg-earthy px-3 py-1 text-[11px] font-semibold text-cream hover:opacity-90"
+                >
+                  Use Mobile + Password
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (tab === "register") setRegisterChannel("email");
+                  else setSignInChannel("password");
+                  resetFeedback();
+                }}
+                className="rounded-full bg-terracotta px-3 py-1 text-[11px] font-semibold text-white hover:bg-terracotta-dark"
+              >
+                Use Email Instead
+              </button>
+            </div>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
           {tab === "register" && (
             <>
@@ -504,19 +664,24 @@ export function AuthClient() {
                 </div>
               </div>
 
-              {/* Register via Email OR Mobile Number */}
+              {/* Register via Email OR Mobile */}
               <div>
                 <label className="block text-xs font-medium text-earthy mb-1.5">
                   Register with
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div
+                  className={`grid gap-2 ${
+                    mobileStatus.mobilePasswordReady && mobileStatus.phoneOtpEnabled
+                      ? "grid-cols-3"
+                      : "grid-cols-2"
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => {
                       setRegisterChannel("email");
                       setSmsSent(false);
-                      setError(null);
-                      setMessage(null);
+                      resetFeedback();
                     }}
                     className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
                       registerChannel === "email"
@@ -527,23 +692,44 @@ export function AuthClient() {
                     <Mail className="h-3.5 w-3.5" />
                     Email
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRegisterChannel("sms");
-                      setSmsSent(false);
-                      setError(null);
-                      setMessage(null);
-                    }}
-                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                      registerChannel === "sms"
-                        ? "border-earthy bg-earthy text-cream"
-                        : "border-border-warm bg-cream/50 text-clay"
-                    }`}
-                  >
-                    <Smartphone className="h-3.5 w-3.5" />
-                    Mobile Number
-                  </button>
+
+                  {mobileStatus.mobilePasswordReady && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegisterChannel("mobile_pass");
+                        setSmsSent(false);
+                        resetFeedback();
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                        registerChannel === "mobile_pass"
+                          ? "border-earthy bg-earthy text-cream"
+                          : "border-border-warm bg-cream/50 text-clay"
+                      }`}
+                    >
+                      <Smartphone className="h-3.5 w-3.5" />
+                      Mobile + Pass
+                    </button>
+                  )}
+
+                  {(!mobileStatus.mobilePasswordReady || mobileStatus.phoneOtpEnabled) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegisterChannel("sms");
+                        setSmsSent(false);
+                        resetFeedback();
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                        registerChannel === "sms"
+                          ? "border-earthy bg-earthy text-cream"
+                          : "border-border-warm bg-cream/50 text-clay"
+                      }`}
+                    >
+                      <Smartphone className="h-3.5 w-3.5" />
+                      {mobileStatus.phoneOtpEnabled ? "Mobile OTP" : "Mobile SMS"}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -560,11 +746,12 @@ export function AuthClient() {
                   <input
                     id="auth-fullname"
                     type="text"
+                    autoComplete="name"
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Ananya Sharma"
-                    className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-sm text-espresso focus:border-terracotta focus:outline-none"
+                    className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-base sm:text-sm text-espresso focus:border-terracotta focus:outline-none"
                   />
                 </div>
               </div>
@@ -576,15 +763,20 @@ export function AuthClient() {
               <label className="block text-xs font-medium text-earthy mb-1.5">
                 Sign in using
               </label>
-              <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+              <div
+                className={`grid gap-1.5 text-[11px] ${
+                  mobileStatus.mobilePasswordReady && mobileStatus.phoneOtpEnabled
+                    ? "grid-cols-2 sm:grid-cols-4"
+                    : "grid-cols-3"
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => {
                     setSignInChannel("password");
                     setSmsSent(false);
                     setEmailOtpSent(false);
-                    setError(null);
-                    setMessage(null);
+                    resetFeedback();
                   }}
                   className={`rounded-xl border py-2 font-medium transition ${
                     signInChannel === "password"
@@ -594,29 +786,50 @@ export function AuthClient() {
                 >
                   Email + Pass
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSignInChannel("sms");
-                    setSmsSent(false);
-                    setError(null);
-                    setMessage(null);
-                  }}
-                  className={`rounded-xl border py-2 font-medium transition ${
-                    signInChannel === "sms"
-                      ? "border-earthy bg-earthy text-cream"
-                      : "border-border-warm bg-cream/50 text-clay"
-                  }`}
-                >
-                  Mobile OTP
-                </button>
+
+                {mobileStatus.mobilePasswordReady && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignInChannel("mobile_pass");
+                      setSmsSent(false);
+                      setEmailOtpSent(false);
+                      resetFeedback();
+                    }}
+                    className={`rounded-xl border py-2 font-medium transition ${
+                      signInChannel === "mobile_pass"
+                        ? "border-earthy bg-earthy text-cream"
+                        : "border-border-warm bg-cream/50 text-clay"
+                    }`}
+                  >
+                    Mobile + Pass
+                  </button>
+                )}
+
+                {(!mobileStatus.mobilePasswordReady || mobileStatus.phoneOtpEnabled) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignInChannel("sms");
+                      setSmsSent(false);
+                      resetFeedback();
+                    }}
+                    className={`rounded-xl border py-2 font-medium transition ${
+                      signInChannel === "sms"
+                        ? "border-earthy bg-earthy text-cream"
+                        : "border-border-warm bg-cream/50 text-clay"
+                    }`}
+                  >
+                    Mobile OTP
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
                     setSignInChannel("email_otp");
                     setEmailOtpSent(false);
-                    setError(null);
-                    setMessage(null);
+                    resetFeedback();
                   }}
                   className={`rounded-xl border py-2 font-medium transition ${
                     signInChannel === "email_otp"
@@ -630,9 +843,8 @@ export function AuthClient() {
             </div>
           )}
 
-          {/* Phone Field when using Mobile SMS (Register or Login) */}
-          {((tab === "register" && registerChannel === "sms") ||
-            (tab === "login" && signInChannel === "sms")) && (
+          {/* Phone Field when using Mobile SMS or Mobile + Password */}
+          {isPhoneChannel && (
             <>
               <div>
                 <label
@@ -646,17 +858,19 @@ export function AuthClient() {
                   <input
                     id="auth-phone"
                     type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
                     required
-                    disabled={smsSent}
+                    disabled={isSmsChannel && smsSent}
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="9876543210 or +919876543210"
-                    className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-sm text-espresso focus:border-terracotta focus:outline-none disabled:opacity-70"
+                    className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-base sm:text-sm text-espresso focus:border-terracotta focus:outline-none disabled:opacity-70"
                   />
                 </div>
               </div>
 
-              {smsSent && (
+              {isSmsChannel && smsSent && (
                 <div className="space-y-2">
                   <label
                     htmlFor="auth-sms-otp"
@@ -670,11 +884,12 @@ export function AuthClient() {
                       id="auth-sms-otp"
                       type="text"
                       inputMode="numeric"
+                      autoComplete="one-time-code"
                       required
                       value={smsOtp}
                       onChange={(e) => setSmsOtp(e.target.value)}
                       placeholder="123456"
-                      className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-sm tracking-widest text-espresso focus:border-terracotta focus:outline-none"
+                      className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-base sm:text-sm tracking-widest text-espresso focus:border-terracotta focus:outline-none"
                     />
                   </div>
                   <button
@@ -695,7 +910,8 @@ export function AuthClient() {
 
           {/* Email Field */}
           {((tab === "register" && registerChannel === "email") ||
-            (tab === "login" && signInChannel !== "sms") ||
+            (tab === "login" &&
+              (signInChannel === "password" || signInChannel === "email_otp")) ||
             tab === "reset") && (
             <div>
               <label
@@ -709,19 +925,22 @@ export function AuthClient() {
                 <input
                   id="auth-email"
                   type="email"
+                  autoComplete="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-sm text-espresso focus:border-terracotta focus:outline-none"
+                  className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-base sm:text-sm text-espresso focus:border-terracotta focus:outline-none"
                 />
               </div>
             </div>
           )}
 
-          {/* Password Field */}
-          {((tab === "register" && registerChannel === "email") ||
-            (tab === "login" && signInChannel === "password")) && (
+          {/* Password Field (for Email+Pass and Mobile+Pass) */}
+          {((tab === "register" &&
+            (registerChannel === "email" || registerChannel === "mobile_pass")) ||
+            (tab === "login" &&
+              (signInChannel === "password" || signInChannel === "mobile_pass"))) && (
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label
@@ -730,13 +949,12 @@ export function AuthClient() {
                 >
                   Password
                 </label>
-                {tab === "login" && (
+                {tab === "login" && signInChannel === "password" && (
                   <button
                     type="button"
                     onClick={() => {
                       setTab("reset");
-                      setError(null);
-                      setMessage(null);
+                      resetFeedback();
                     }}
                     className="text-xs text-terracotta hover:underline"
                   >
@@ -749,12 +967,15 @@ export function AuthClient() {
                 <input
                   id="auth-password"
                   type="password"
+                  autoComplete={
+                    tab === "register" ? "new-password" : "current-password"
+                  }
                   required
-                  minLength={8}
+                  minLength={tab === "register" ? 8 : 6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-sm text-espresso focus:border-terracotta focus:outline-none"
+                  className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-base sm:text-sm text-espresso focus:border-terracotta focus:outline-none"
                 />
               </div>
             </div>
@@ -774,11 +995,13 @@ export function AuthClient() {
                 <input
                   id="auth-otp"
                   type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   required
                   value={emailOtp}
                   onChange={(e) => setEmailOtp(e.target.value)}
                   placeholder="123456"
-                  className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-sm tracking-widest text-espresso focus:border-terracotta focus:outline-none"
+                  className="w-full rounded-xl border border-border-warm bg-cream/50 pl-10 pr-4 py-2.5 text-base sm:text-sm tracking-widest text-espresso focus:border-terracotta focus:outline-none"
                 />
               </div>
             </div>
@@ -817,7 +1040,10 @@ export function AuthClient() {
         {tab === "reset" && (
           <button
             type="button"
-            onClick={() => setTab("login")}
+            onClick={() => {
+              setTab("login");
+              resetFeedback();
+            }}
             className="mt-4 w-full text-center text-xs text-clay hover:text-earthy"
           >
             Back to Sign In

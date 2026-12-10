@@ -227,7 +227,10 @@ export function Navbar() {
               href={userId ? "/account" : "/auth"}
               className="flex items-center gap-1.5 rounded-lg px-2 py-1 hover:bg-cream/10 transition"
             >
-              <User className="h-4 w-4 text-ochre sm:hidden" />
+              <span className="sm:hidden inline-flex items-center gap-1 rounded-full border border-cream/25 px-2 py-1 text-[11px] font-semibold text-cream">
+                <User className="h-3.5 w-3.5 text-ochre" />
+                <span>{userId ? t.nav.account : t.nav.signIn}</span>
+              </span>
               <div className="hidden sm:block text-left leading-tight">
                 <span className="block text-[10px] text-cream/75">
                   {userId ? `Hello, ${userName || "Patron"}` : "Hello, Sign in"}
@@ -471,6 +474,24 @@ export function Navbar() {
           >
             {t.nav.becomeArtisan}
           </Link>
+          {!userId && (
+            <div className="pt-2 mt-2 border-t border-border-warm grid grid-cols-2 gap-2">
+              <Link
+                href="/auth"
+                onClick={() => setMobileOpen(false)}
+                className="inline-flex items-center justify-center rounded-xl border border-earthy/25 bg-cream px-3 py-2 text-xs font-semibold text-earthy hover:bg-cream-dark"
+              >
+                {t.nav.signIn}
+              </Link>
+              <Link
+                href="/auth?mode=register"
+                onClick={() => setMobileOpen(false)}
+                className="inline-flex items-center justify-center rounded-xl bg-terracotta px-3 py-2 text-xs font-semibold text-white hover:bg-terracotta-dark"
+              >
+                Create Account
+              </Link>
+            </div>
+          )}
           {userId && (
             <>
               <Link
