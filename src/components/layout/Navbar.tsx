@@ -120,10 +120,10 @@ export function Navbar() {
 
       {/* Main Amazon/Flipkart-style marketplace header */}
       <div className="bg-earthy text-cream border-b border-cream/10">
-        <div className="max-w-[1400px] mx-auto px-3 sm:px-6 py-2.5 flex items-center gap-3 sm:gap-5">
+        <div className="max-w-[1400px] mx-auto px-2.5 sm:px-6 py-2.5 flex items-center gap-1.5 sm:gap-5">
           <button
             type="button"
-            className="lg:hidden p-1.5 rounded-lg text-cream hover:bg-cream/10"
+            className="lg:hidden p-1.5 rounded-lg text-cream hover:bg-cream/10 shrink-0"
             onClick={() => setMobileOpen((o) => !o)}
             aria-label={mobileOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileOpen}
@@ -132,12 +132,12 @@ export function Navbar() {
           </button>
 
           {/* Logo */}
-          <Link href="/" className="flex items-center gap-2 shrink-0 group">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-terracotta text-white font-serif text-lg font-bold shadow-sm group-hover:bg-terracotta-dark transition">
+          <Link href="/" className="flex items-center gap-1.5 sm:gap-2 shrink-0 group">
+            <span className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-terracotta text-white font-serif text-base sm:text-lg font-bold shadow-sm group-hover:bg-terracotta-dark transition">
               ह
             </span>
             <div className="leading-tight">
-              <span className="font-serif text-xl sm:text-2xl font-bold tracking-wide text-cream block">
+              <span className="font-serif text-lg sm:text-2xl font-bold tracking-wide text-cream block">
                 HASTKALA
               </span>
               <span className="text-[10px] text-ochre hidden sm:block">
@@ -201,7 +201,7 @@ export function Navbar() {
           </form>
 
           {/* Right Account / Seller / Admin / Orders / Wishlist / Cart */}
-          <div className="ml-auto flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <div className="ml-auto flex items-center gap-1 sm:gap-3 shrink-0">
             {isApprovedArtisan && (
               <Link
                 href="/seller"
@@ -225,10 +225,10 @@ export function Navbar() {
             {/* Account */}
             <Link
               href={userId ? "/account" : "/auth"}
-              className="flex items-center gap-1.5 rounded-lg px-2 py-1 hover:bg-cream/10 transition"
+              className="flex items-center gap-1 rounded-lg px-1 sm:px-2 py-1 hover:bg-cream/10 transition"
             >
-              <span className="sm:hidden inline-flex items-center gap-1 rounded-full border border-cream/25 px-2 py-1 text-[11px] font-semibold text-cream">
-                <User className="h-3.5 w-3.5 text-ochre" />
+              <span className="sm:hidden inline-flex items-center gap-1 rounded-full border border-cream/25 px-2 py-1 text-[10px] font-semibold text-cream whitespace-nowrap">
+                <User className="h-3 w-3 text-ochre" />
                 <span>{userId ? t.nav.account : t.nav.signIn}</span>
               </span>
               <div className="hidden sm:block text-left leading-tight">
@@ -330,7 +330,7 @@ export function Navbar() {
             {/* Wishlist */}
             <Link
               href="/wishlist"
-              className="relative p-2 rounded-lg text-cream hover:bg-cream/10 transition"
+              className="relative p-1.5 sm:p-2 rounded-lg text-cream hover:bg-cream/10 transition"
               aria-label={t.nav.wishlist}
             >
               <Heart className="h-5 w-5" />
@@ -344,7 +344,7 @@ export function Navbar() {
             {/* Cart */}
             <Link
               href="/cart"
-              className="relative flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-cream hover:bg-cream/10 transition"
+              className="relative flex items-center gap-1.5 rounded-lg px-1.5 sm:px-2.5 py-1.5 text-cream hover:bg-cream/10 transition"
               aria-label={t.nav.cart}
             >
               <div className="relative">
