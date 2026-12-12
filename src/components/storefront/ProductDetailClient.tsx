@@ -335,6 +335,12 @@ export function ProductDetailClient({
                   <dd className="text-clay text-right">{localized.materials}</dd>
                 </div>
               )}
+              {product.craft_technique && (
+                <div className="flex justify-between gap-4 border-b border-border-warm/60 pb-2">
+                  <dt className="font-semibold text-earthy">Craft Technique</dt>
+                  <dd className="text-clay text-right">{product.craft_technique}</dd>
+                </div>
+              )}
               {product.dimensions && (
                 <div className="flex justify-between gap-4 border-b border-border-warm/60 pb-2">
                   <dt className="font-semibold text-earthy">Dimensions</dt>

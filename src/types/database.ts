@@ -116,6 +116,7 @@ export interface Product {
   short_description: string;
   description: string;
   craft_story: string;
+  craft_technique?: string | null;
   materials: string;
   dimensions: string | null;
   care_instructions: string | null;
@@ -128,6 +129,8 @@ export interface Product {
   images: string[];
   primary_image_url: string | null;
   is_active: boolean;
+  is_demo?: boolean;
+  seed_key?: string | null;
   moderation_status: ModerationStatus;
   moderation_note: string | null;
   is_featured: boolean;
