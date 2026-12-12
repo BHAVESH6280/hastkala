@@ -160,14 +160,17 @@ export async function runHastkalaAssistant(params: {
           );
         }
 
-        const reply =
-          interaction.output_text?.trim() ||
-          "I checked the marketplace for you. Please review the details below.";
+        const fallbackReply =
+          effectiveLocale === "hi"
+            ? "मैंने बाज़ार में खोज की है। कृपया नीचे दिए गए परिणाम देखें।"
+            : "I checked the marketplace for you. Please review the details below.";
+
+        const reply = interaction.output_text?.trim() || fallbackReply;
 
         return {
           reply,
           locale: effectiveLocale,
-          provider: `gemini:${activeModel}`,
+          provider: "hastkala",
           interactionId: interaction.id,
           ...acc,
         };
@@ -241,12 +244,14 @@ export async function runHastkalaAssistant(params: {
       const toolCalls = msg?.tool_calls ?? [];
 
       if (toolCalls.length === 0) {
+        const fallbackReply =
+          effectiveLocale === "hi"
+            ? "मैंने बाज़ार में खोज की है। कृपया नीचे दिए गए परिणाम देखें।"
+            : "I checked the marketplace for you. Please review the details below.";
         return {
-          reply:
-            msg?.content?.trim() ||
-            "I checked the marketplace for you. Please review the details below.",
+          reply: msg?.content?.trim() || fallbackReply,
           locale: effectiveLocale,
-          provider: `vercel-ai-gateway:${gatewayModel}`,
+          provider: "hastkala",
           ...acc,
         };
       }

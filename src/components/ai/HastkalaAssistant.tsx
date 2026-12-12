@@ -86,6 +86,47 @@ function getBrowserSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition)
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
+function pickBestRecorderMimeType(): string | undefined {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return undefined;
+  }
+  const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4",
+    "audio/ogg;codecs=opus",
+  ];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type));
+}
+
+function getFileExtensionForMime(mimeType: string): string {
+  const lower = mimeType.toLowerCase();
+  if (lower.includes("mp4") || lower.includes("m4a")) return "mp4";
+  if (lower.includes("ogg")) return "ogg";
+  if (lower.includes("wav")) return "wav";
+  return "webm";
+}
+
+function stripMarkdownForSpeech(raw: string): string {
+  return raw
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/\*(.*?)\*/g, "$1")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = window.atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType || "audio/wav" });
+}
+
 export function HastkalaAssistant() {
   const pathname = usePathname();
   const router = useRouter();
@@ -111,6 +152,7 @@ export function HastkalaAssistant() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+  const recordingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
 
   // Voice output state
@@ -119,6 +161,7 @@ export function HastkalaAssistant() {
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [ttsNotice, setTtsNotice] = useState<string | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
 
   // Track confirmed / dismissed actions by key
   const [resolvedActions, setResolvedActions] = useState<Record<string, "confirmed" | "cancelled">>({});
@@ -194,8 +237,15 @@ export function HastkalaAssistant() {
 
   const stopSpeaking = useCallback(() => {
     if (audioElRef.current) {
+      audioElRef.current.onended = null;
+      audioElRef.current.onerror = null;
       audioElRef.current.pause();
+      audioElRef.current.src = "";
       audioElRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
     }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
@@ -209,13 +259,19 @@ export function HastkalaAssistant() {
       setTtsNotice(null);
       setSpeakingId(msgId);
       const targetLocale = msgLocale || locale;
+      const cleanSpeechText = stripMarkdownForSpeech(text);
+      if (!cleanSpeechText) {
+        setSpeakingId(null);
+        return;
+      }
 
+      let serverAudioPayload: { audioBase64: string; mimeType: string } | null = null;
       try {
         const res = await fetch("/api/ai/tts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            text,
+            text: cleanSpeechText,
             locale: targetLocale,
             speed: speechSpeed,
           }),
@@ -223,19 +279,60 @@ export function HastkalaAssistant() {
 
         if (res.ok) {
           const data = (await res.json()) as {
-            audioBase64: string;
-            mimeType: string;
+            audioBase64?: string;
+            mimeType?: string;
           };
-          const audio = new Audio(`data:${data.mimeType};base64,${data.audioBase64}`);
-          audio.playbackRate = speechSpeed;
-          audioElRef.current = audio;
-          audio.onended = () => setSpeakingId(null);
-          audio.onerror = () => setSpeakingId(null);
-          await audio.play();
-          return;
+          if (data.audioBase64) {
+            serverAudioPayload = {
+              audioBase64: data.audioBase64,
+              mimeType: data.mimeType || "audio/wav",
+            };
+          }
         }
       } catch {
         // Fall through to browser speechSynthesis
+      }
+
+      if (serverAudioPayload) {
+        try {
+          const blob = base64ToBlob(
+            serverAudioPayload.audioBase64,
+            serverAudioPayload.mimeType
+          );
+          const objectUrl = URL.createObjectURL(blob);
+          audioUrlRef.current = objectUrl;
+          const audio = new Audio(objectUrl);
+          audio.preload = "auto";
+          audio.playbackRate = speechSpeed;
+          audioElRef.current = audio;
+
+          const cleanupAudio = () => {
+            setSpeakingId(null);
+            if (audioUrlRef.current === objectUrl) {
+              URL.revokeObjectURL(objectUrl);
+              audioUrlRef.current = null;
+            }
+          };
+
+          audio.onended = cleanupAudio;
+          audio.onerror = () => {
+            cleanupAudio();
+            setTtsNotice("Could not decode audio response. Please try again.");
+          };
+
+          await audio.play();
+          return;
+        } catch (playErr) {
+          stopSpeaking();
+          const errName = playErr instanceof Error ? playErr.name : "";
+          if (errName === "NotAllowedError") {
+            setTtsNotice(
+              "Browser blocked automatic audio playback. Click Listen on the message to hear the reply."
+            );
+            return;
+          }
+          // Fall through to browser speechSynthesis on decode/codec issues
+        }
       }
 
       // Graceful fallback to browser speechSynthesis if available
@@ -246,7 +343,7 @@ export function HastkalaAssistant() {
           v.lang.toLowerCase().startsWith(meta.code.toLowerCase())
         );
         if (matchingVoice || meta.code === "en" || meta.code === "hi") {
-          const utter = new SpeechSynthesisUtterance(text);
+          const utter = new SpeechSynthesisUtterance(cleanSpeechText);
           utter.lang = meta.bcp47;
           utter.rate = speechSpeed;
           if (matchingVoice) utter.voice = matchingVoice;
@@ -259,7 +356,7 @@ export function HastkalaAssistant() {
 
       setSpeakingId(null);
       setTtsNotice(
-        `Voice playback is unavailable for ${getLanguageMeta(targetLocale).name} right now (no server TTS key or matching browser voice). Text response is displayed above.`
+        `Voice playback is unavailable for ${getLanguageMeta(targetLocale).name} right now. Text response is displayed above.`
       );
     },
     [locale, speechSpeed, stopSpeaking]
@@ -385,9 +482,23 @@ export function HastkalaAssistant() {
   );
 
   const stopMicCapture = useCallback(() => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
+    if (recordingTimerRef.current) {
+      clearTimeout(recordingTimerRef.current);
+      recordingTimerRef.current = null;
     }
+
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.requestData();
+      } catch {
+        // Ignore if not supported mid-stop
+      }
+      recorder.stop();
+      setIsRecording(false);
+      return;
+    }
+
     if (recognitionRef.current) {
       recognitionRef.current.stop();
       recognitionRef.current = null;
@@ -406,11 +517,19 @@ export function HastkalaAssistant() {
     // If server STT is unavailable, try browser Web Speech API directly
     const useServerStt = status?.sttReady !== false;
 
-    if (useServerStt && typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
+    if (
+      useServerStt &&
+      typeof navigator !== "undefined" &&
+      navigator.mediaDevices?.getUserMedia &&
+      typeof MediaRecorder !== "undefined"
+    ) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         streamRef.current = stream;
-        const recorder = new MediaRecorder(stream);
+        const preferredMime = pickBestRecorderMimeType();
+        const recorder = preferredMime
+          ? new MediaRecorder(stream, { mimeType: preferredMime })
+          : new MediaRecorder(stream);
         audioChunksRef.current = [];
 
         recorder.ondataavailable = (ev) => {
@@ -418,22 +537,33 @@ export function HastkalaAssistant() {
         };
 
         recorder.onstop = async () => {
+          if (recordingTimerRef.current) {
+            clearTimeout(recordingTimerRef.current);
+            recordingTimerRef.current = null;
+          }
           stream.getTracks().forEach((tr) => tr.stop());
-          streamRef.current = null;
+          if (streamRef.current === stream) {
+            streamRef.current = null;
+          }
+          if (mediaRecorderRef.current === recorder) {
+            mediaRecorderRef.current = null;
+          }
           setIsRecording(false);
 
-          const blob = new Blob(audioChunksRef.current, {
-            type: recorder.mimeType || "audio/webm",
-          });
-          if (blob.size === 0) {
-            setVoiceError("No audio captured. Please tap the mic and speak clearly.");
+          const finalMime = recorder.mimeType || preferredMime || "audio/webm";
+          const blob = new Blob(audioChunksRef.current, { type: finalMime });
+          if (blob.size < 256) {
+            setVoiceError(
+              "No clear audio captured. Tap the mic, speak for at least 1 second, then tap Stop."
+            );
             return;
           }
 
           setTranscribing(true);
           try {
+            const ext = getFileExtensionForMime(finalMime);
             const fd = new FormData();
-            fd.append("audio", blob, "voice.webm");
+            fd.append("audio", blob, `voice.${ext}`);
             fd.append("locale", locale);
             const res = await fetch("/api/ai/transcribe", {
               method: "POST",
@@ -458,7 +588,7 @@ export function HastkalaAssistant() {
                 setLocale(data.detectedLocale);
               }
             } else {
-              setVoiceError("Could not recognize speech. Please retry.");
+              setVoiceError("Could not recognize speech. Please speak clearly and retry.");
             }
           } catch {
             setVoiceError("Network error during speech transcription. Please type or retry.");
@@ -468,14 +598,27 @@ export function HastkalaAssistant() {
         };
 
         mediaRecorderRef.current = recorder;
-        recorder.start();
+        recorder.start(250);
         setIsRecording(true);
+
+        // Safety auto-stop after 20 seconds so mic never remains active indefinitely
+        recordingTimerRef.current = setTimeout(() => {
+          if (mediaRecorderRef.current === recorder && recorder.state !== "inactive") {
+            recorder.stop();
+          }
+        }, 20000);
         return;
       } catch (err) {
         const name = err instanceof Error ? err.name : "";
         if (name === "NotAllowedError" || name === "PermissionDeniedError") {
           setVoiceError(
             "Microphone permission was denied. Enable mic access in your browser site settings or type below."
+          );
+          return;
+        }
+        if (name === "NotFoundError") {
+          setVoiceError(
+            "No microphone detected on this device. Please type your request below."
           );
           return;
         }
@@ -788,7 +931,7 @@ export function HastkalaAssistant() {
                             </>
                           )}
                         </button>
-                        {msg.provider && <span>{msg.provider}</span>}
+                        <span>hastkala</span>
                       </div>
                     )}
                   </div>
@@ -921,13 +1064,20 @@ export function HastkalaAssistant() {
                 </div>
               )}
 
-              {ttsNotice && (
-                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                  {ttsNotice}
-                </p>
-              )}
-
               <div ref={scrollEndRef} />
+            </div>
+          )}
+
+          {ttsNotice && (
+            <div className="border-t border-amber-200 bg-amber-50 px-3.5 py-2 text-[11px] text-amber-900 flex items-center justify-between gap-2">
+              <span>{ttsNotice}</span>
+              <button
+                type="button"
+                onClick={() => setTtsNotice(null)}
+                className="font-semibold underline shrink-0"
+              >
+                Dismiss
+              </button>
             </div>
           )}
 

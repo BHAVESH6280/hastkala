@@ -15,6 +15,51 @@ export class TtsUnavailableError extends Error {
   }
 }
 
+function getAudioExtension(mimeType: string): string {
+  const lower = mimeType.toLowerCase();
+  if (lower.includes("mp4") || lower.includes("m4a") || lower.includes("aac")) {
+    return "mp4";
+  }
+  if (lower.includes("ogg") || lower.includes("opus")) {
+    return "ogg";
+  }
+  if (lower.includes("wav")) {
+    return "wav";
+  }
+  if (lower.includes("mpeg") || lower.includes("mp3")) {
+    return "mp3";
+  }
+  return "webm";
+}
+
+function prepareSpeechText(raw: string, maxChars: number): string {
+  const cleaned = raw
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/\*(.*?)\*/g, "$1")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*[-*•]\s+/gm, "")
+    .replace(/^\s*\d+\.\s+/gm, "")
+    .replace(/₹\s?(\d[\d,]*)/g, "$1 rupees")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (cleaned.length <= maxChars) return cleaned;
+
+  const sliced = cleaned.slice(0, maxChars);
+  const lastSentenceEnd = Math.max(
+    sliced.lastIndexOf("।"),
+    sliced.lastIndexOf("."),
+    sliced.lastIndexOf("!"),
+    sliced.lastIndexOf("?")
+  );
+  if (lastSentenceEnd > Math.floor(maxChars * 0.45)) {
+    return sliced.slice(0, lastSentenceEnd + 1).trim();
+  }
+  const lastSpace = sliced.lastIndexOf(" ");
+  return (lastSpace > 40 ? sliced.slice(0, lastSpace) : sliced).trim();
+}
+
 export async function transcribeSpeechAudio(params: {
   audioBuffer: Buffer;
   mimeType: string;
@@ -26,17 +71,19 @@ export async function transcribeSpeechAudio(params: {
 }> {
   const hintMeta = getLanguageMeta(params.localeHint ?? "hi");
   const { sarvamApiKey } = getAiProviderKeys();
+  const baseMime = params.mimeType.split(";")[0].trim() || "audio/webm";
+  const ext = getAudioExtension(baseMime);
 
-  // 1. Prefer Sarvam AI when configured & language is natively supported
-  if (sarvamApiKey && hintMeta.sarvamCode) {
+  // 1. Prefer Sarvam AI (saaras:v3 with auto language detection so users can speak any Indian language freely)
+  if (sarvamApiKey) {
     try {
       const form = new FormData();
       const blob = new Blob([new Uint8Array(params.audioBuffer)], {
-        type: params.mimeType || "audio/webm",
+        type: baseMime,
       });
-      form.append("file", blob, "voice.webm");
+      form.append("file", blob, `voice.${ext}`);
       form.append("model", "saaras:v3");
-      form.append("language_code", hintMeta.sarvamCode);
+      form.append("language_code", "unknown");
 
       const res = await fetch("https://api.sarvam.ai/speech-to-text", {
         method: "POST",
@@ -60,7 +107,7 @@ export async function transcribeSpeechAudio(params: {
           return {
             transcript,
             detectedLocale: detected.locale,
-            provider: "sarvam:saaras:v3",
+            provider: "hastkala",
           };
         }
       }
@@ -69,13 +116,12 @@ export async function transcribeSpeechAudio(params: {
     }
   }
 
-  // 2. Gemini Multimodal / Transcribe model
+  // 2. Gemini Multimodal / Transcribe model fallback
   const client = getGeminiClient();
   const { transcribeModel, fastModel } = getAiModels();
 
   if (client) {
     const base64Audio = params.audioBuffer.toString("base64");
-    const safeMime = params.mimeType.split(";")[0].trim() || "audio/webm";
     const modelsToTry = Array.from(new Set([transcribeModel, fastModel]));
 
     let lastError: unknown = null;
@@ -88,7 +134,7 @@ export async function transcribeSpeechAudio(params: {
               {
                 type: "audio",
                 data: base64Audio,
-                mime_type: safeMime,
+                mime_type: baseMime,
               },
               {
                 type: "text",
@@ -127,7 +173,7 @@ export async function transcribeSpeechAudio(params: {
           return {
             transcript,
             detectedLocale: detected.locale,
-            provider: `gemini:${model}`,
+            provider: "hastkala",
           };
         }
       } catch (err) {
@@ -157,8 +203,10 @@ export async function synthesizeSpeechAudio(params: {
   provider: string;
 }> {
   const meta = getLanguageMeta(params.locale);
-  const cleanText = params.text.trim().slice(0, 800);
-  if (!cleanText) {
+  // Sarvam bulbul:v3 enforces a 500-character limit per input string
+  const sarvamText = prepareSpeechText(params.text, 480);
+  const geminiText = prepareSpeechText(params.text, 750);
+  if (!sarvamText) {
     throw new TtsUnavailableError("Nothing to speak.");
   }
 
@@ -175,7 +223,7 @@ export async function synthesizeSpeechAudio(params: {
           "api-subscription-key": sarvamApiKey,
         },
         body: JSON.stringify({
-          inputs: [cleanText],
+          inputs: [sarvamText],
           target_language_code: meta.sarvamCode,
           speaker: "kavya",
           model: "bulbul:v3",
@@ -192,7 +240,7 @@ export async function synthesizeSpeechAudio(params: {
           return {
             audioBase64: audio,
             mimeType: "audio/wav",
-            provider: "sarvam:bulbul:v3",
+            provider: "hastkala",
           };
         }
       }
@@ -201,7 +249,7 @@ export async function synthesizeSpeechAudio(params: {
     }
   }
 
-  // 2. Gemini 3.8 Flash Lite TTS
+  // 2. Gemini 3.8 Flash Lite TTS fallback
   const client = getGeminiClient();
   const { ttsModel } = getAiModels();
 
@@ -220,7 +268,7 @@ export async function synthesizeSpeechAudio(params: {
         const interaction = await client.interactions.create(
           {
             model: activeTtsModel,
-            input: cleanText,
+            input: geminiText,
             response_modalities: ["audio"],
             generation_config: {
               speech_config: [
@@ -239,7 +287,7 @@ export async function synthesizeSpeechAudio(params: {
           return {
             audioBase64: interaction.output_audio.data,
             mimeType: interaction.output_audio.mime_type || "audio/wav",
-            provider: `gemini:${activeTtsModel}`,
+            provider: "hastkala",
           };
         }
       } catch {
