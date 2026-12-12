@@ -91,6 +91,7 @@ export async function transcribeSpeechAudio(params: {
           "api-subscription-key": sarvamApiKey,
         },
         body: form,
+        signal: AbortSignal.timeout(12000),
       });
 
       if (res.ok) {
@@ -110,19 +111,29 @@ export async function transcribeSpeechAudio(params: {
             provider: "hastkala",
           };
         }
+        // If Sarvam decoded the audio cleanly and heard silence (while UI locale is Sarvam-supported), return empty cleanly
+        if (hintMeta.sarvamCode) {
+          return {
+            transcript: "",
+            detectedLocale: hintMeta.code,
+            provider: "hastkala",
+          };
+        }
       }
     } catch {
       // Fall through to Gemini if configured
     }
   }
 
-  // 2. Gemini Multimodal / Transcribe model fallback
+  // 2. Gemini Speech Transcription fallback (plain text output — gemini-3.5-transcribe does not use JSON mode)
   const client = getGeminiClient();
-  const { transcribeModel, fastModel } = getAiModels();
+  const { transcribeModel } = getAiModels();
 
   if (client) {
     const base64Audio = params.audioBuffer.toString("base64");
-    const modelsToTry = Array.from(new Set([transcribeModel, fastModel]));
+    const modelsToTry = Array.from(
+      new Set([transcribeModel, "gemini-3.5-transcribe"])
+    );
 
     let lastError: unknown = null;
     for (const model of modelsToTry) {
@@ -139,43 +150,26 @@ export async function transcribeSpeechAudio(params: {
               {
                 type: "text",
                 text:
-                  `Transcribe this Indian marketplace voice command verbatim in its spoken language and native script. ` +
-                  `User's current UI language hint: ${hintMeta.name} (${hintMeta.code}, ${hintMeta.script}). ` +
-                  `Also detect the spoken ISO/BCP-47 language code (e.g. hi, gu, ta, bn, mr, pa, te, kn, ml, or, as, ur, en, mai, ne, kok, sa, doi, brx, ks, mni, sat, sd). ` +
-                  `Return strict JSON with keys "transcript" and "detected_locale".`,
+                  `Transcribe spoken words verbatim in their original Indian language or English script (${hintMeta.name} / ${hintMeta.script} if applicable). ` +
+                  `Output ONLY the plain transcript text with no quotes or commentary. If there is no speech, output nothing.`,
               },
             ],
-            response_mime_type: "application/json",
-            response_format: {
-              type: "object",
-              properties: {
-                transcript: { type: "string" },
-                detected_locale: { type: "string" },
-              },
-              required: ["transcript", "detected_locale"],
-            } as never,
             store: false,
           },
-          { maxRetries: 0, timeout: 20000 }
+          { maxRetries: 0, timeout: 12000 }
         );
 
-        const rawText = interaction.output_text?.trim() || "";
-        if (rawText) {
-          const parsed = JSON.parse(rawText) as {
-            transcript?: string;
-            detected_locale?: string;
-          };
-          const transcript = (parsed.transcript ?? "").trim();
-          const detected = detectScriptLocale(
-            transcript,
-            parsed.detected_locale || hintMeta.code
-          );
-          return {
-            transcript,
-            detectedLocale: detected.locale,
-            provider: "hastkala",
-          };
-        }
+        const transcript = (interaction.output_text ?? "")
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim();
+        const detected = transcript
+          ? detectScriptLocale(transcript, hintMeta.code)
+          : { locale: hintMeta.code };
+        return {
+          transcript,
+          detectedLocale: detected.locale,
+          provider: "hastkala",
+        };
       } catch (err) {
         lastError = err;
       }

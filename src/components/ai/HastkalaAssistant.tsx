@@ -29,6 +29,10 @@ import { formatINR } from "@/lib/i18n/dictionaries";
 import { useStorefront } from "@/components/providers/StorefrontProvider";
 import { useToast } from "@/components/ui/ToastProvider";
 import { LanguageSelector } from "@/components/i18n/LanguageSelector";
+import {
+  startBrowserWavCapture,
+  type WavCaptureController,
+} from "@/lib/ai/wav-recorder";
 import type {
   ArtisanSummary,
   ClientUiAction,
@@ -149,6 +153,7 @@ export function HastkalaAssistant() {
   const [transcribing, setTranscribing] = useState(false);
   const [voicePreview, setVoicePreview] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const wavControllerRef = useRef<WavCaptureController | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
@@ -481,10 +486,73 @@ export function HastkalaAssistant() {
     ]
   );
 
+  const submitAudioForTranscription = useCallback(
+    async (blob: Blob, finalMime: string) => {
+      if (blob.size < 256) {
+        setVoiceError(
+          "No clear audio captured. Tap the mic, speak for at least 1 second, then tap Stop."
+        );
+        return;
+      }
+
+      setTranscribing(true);
+      try {
+        const ext = getFileExtensionForMime(finalMime);
+        const fd = new FormData();
+        fd.append("audio", blob, `voice.${ext}`);
+        fd.append("locale", locale);
+        const res = await fetch("/api/ai/transcribe", {
+          method: "POST",
+          body: fd,
+        });
+        const data = (await res.json()) as {
+          transcript?: string;
+          detectedLocale?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          setVoiceError(
+            data.error ||
+              "Speech transcription failed. You can retry or type your message below."
+          );
+          return;
+        }
+        if (data.transcript) {
+          setVoicePreview(data.transcript);
+          if (data.detectedLocale && data.detectedLocale !== locale) {
+            setLocale(data.detectedLocale);
+          }
+        } else {
+          setVoiceError(
+            "No speech detected. Speak close to your microphone and tap Retry."
+          );
+        }
+      } catch {
+        setVoiceError(
+          "Network error during speech transcription. Please type or retry."
+        );
+      } finally {
+        setTranscribing(false);
+      }
+    },
+    [locale, setLocale]
+  );
+
   const stopMicCapture = useCallback(() => {
     if (recordingTimerRef.current) {
       clearTimeout(recordingTimerRef.current);
       recordingTimerRef.current = null;
+    }
+
+    const wavCtrl = wavControllerRef.current;
+    if (wavCtrl) {
+      wavControllerRef.current = null;
+      streamRef.current = null;
+      setIsRecording(false);
+      void wavCtrl.stop().then((wavBlob) => {
+        void submitAudioForTranscription(wavBlob, "audio/wav");
+      });
+      return;
     }
 
     const recorder = mediaRecorderRef.current;
@@ -508,7 +576,7 @@ export function HastkalaAssistant() {
       streamRef.current = null;
     }
     setIsRecording(false);
-  }, []);
+  }, [submitAudioForTranscription]);
 
   const startVoiceInput = useCallback(async () => {
     setVoiceError(null);
@@ -520,94 +588,70 @@ export function HastkalaAssistant() {
     if (
       useServerStt &&
       typeof navigator !== "undefined" &&
-      navigator.mediaDevices?.getUserMedia &&
-      typeof MediaRecorder !== "undefined"
+      navigator.mediaDevices?.getUserMedia
     ) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         streamRef.current = stream;
-        const preferredMime = pickBestRecorderMimeType();
-        const recorder = preferredMime
-          ? new MediaRecorder(stream, { mimeType: preferredMime })
-          : new MediaRecorder(stream);
-        audioChunksRef.current = [];
 
-        recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-        };
-
-        recorder.onstop = async () => {
-          if (recordingTimerRef.current) {
-            clearTimeout(recordingTimerRef.current);
-            recordingTimerRef.current = null;
-          }
-          stream.getTracks().forEach((tr) => tr.stop());
-          if (streamRef.current === stream) {
-            streamRef.current = null;
-          }
-          if (mediaRecorderRef.current === recorder) {
-            mediaRecorderRef.current = null;
-          }
-          setIsRecording(false);
-
-          const finalMime = recorder.mimeType || preferredMime || "audio/webm";
-          const blob = new Blob(audioChunksRef.current, { type: finalMime });
-          if (blob.size < 256) {
-            setVoiceError(
-              "No clear audio captured. Tap the mic, speak for at least 1 second, then tap Stop."
-            );
-            return;
-          }
-
-          setTranscribing(true);
-          try {
-            const ext = getFileExtensionForMime(finalMime);
-            const fd = new FormData();
-            fd.append("audio", blob, `voice.${ext}`);
-            fd.append("locale", locale);
-            const res = await fetch("/api/ai/transcribe", {
-              method: "POST",
-              body: fd,
-            });
-            const data = (await res.json()) as {
-              transcript?: string;
-              detectedLocale?: string;
-              error?: string;
-              errorCode?: string;
-            };
-            if (!res.ok) {
-              setVoiceError(
-                data.error ||
-                  "Speech transcription failed. You can retry or type your message below."
-              );
-              return;
+        // Prefer 16 kHz mono PCM WAV capture (universally compatible with Sarvam & Gemini STT)
+        const wavCtrl = startBrowserWavCapture(stream);
+        if (wavCtrl) {
+          wavControllerRef.current = wavCtrl;
+          setIsRecording(true);
+          recordingTimerRef.current = setTimeout(() => {
+            if (wavControllerRef.current === wavCtrl) {
+              stopMicCapture();
             }
-            if (data.transcript) {
-              setVoicePreview(data.transcript);
-              if (data.detectedLocale && data.detectedLocale !== locale) {
-                setLocale(data.detectedLocale);
-              }
-            } else {
-              setVoiceError("Could not recognize speech. Please speak clearly and retry.");
+          }, 20000);
+          return;
+        }
+
+        if (typeof MediaRecorder !== "undefined") {
+          const preferredMime = pickBestRecorderMimeType();
+          const recorder = preferredMime
+            ? new MediaRecorder(stream, { mimeType: preferredMime })
+            : new MediaRecorder(stream);
+          audioChunksRef.current = [];
+
+          recorder.ondataavailable = (ev) => {
+            if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+          };
+
+          recorder.onstop = async () => {
+            if (recordingTimerRef.current) {
+              clearTimeout(recordingTimerRef.current);
+              recordingTimerRef.current = null;
             }
-          } catch {
-            setVoiceError("Network error during speech transcription. Please type or retry.");
-          } finally {
-            setTranscribing(false);
-          }
-        };
+            stream.getTracks().forEach((tr) => tr.stop());
+            if (streamRef.current === stream) {
+              streamRef.current = null;
+            }
+            if (mediaRecorderRef.current === recorder) {
+              mediaRecorderRef.current = null;
+            }
+            setIsRecording(false);
 
-        mediaRecorderRef.current = recorder;
-        recorder.start(250);
-        setIsRecording(true);
+            const finalMime = recorder.mimeType || preferredMime || "audio/webm";
+            const blob = new Blob(audioChunksRef.current, { type: finalMime });
+            await submitAudioForTranscription(blob, finalMime);
+          };
 
-        // Safety auto-stop after 20 seconds so mic never remains active indefinitely
-        recordingTimerRef.current = setTimeout(() => {
-          if (mediaRecorderRef.current === recorder && recorder.state !== "inactive") {
-            recorder.stop();
-          }
-        }, 20000);
-        return;
+          mediaRecorderRef.current = recorder;
+          recorder.start(250);
+          setIsRecording(true);
+
+          // Safety auto-stop after 20 seconds so mic never remains active indefinitely
+          recordingTimerRef.current = setTimeout(() => {
+            if (
+              mediaRecorderRef.current === recorder &&
+              recorder.state !== "inactive"
+            ) {
+              recorder.stop();
+            }
+          }, 20000);
+          return;
+        }
       } catch (err) {
         const name = err instanceof Error ? err.name : "";
         if (name === "NotAllowedError" || name === "PermissionDeniedError") {
@@ -667,7 +711,12 @@ export function HastkalaAssistant() {
     } catch {
       setVoiceError("Could not start microphone. Please type your message instead.");
     }
-  }, [languageMeta.bcp47, locale, setLocale, status?.sttReady]);
+  }, [
+    languageMeta.bcp47,
+    status?.sttReady,
+    stopMicCapture,
+    submitAudioForTranscription,
+  ]);
 
   const confirmAction = async (actionKey: string, action: ClientUiAction) => {
     if (action.type === "add_to_cart" && action.product) {
